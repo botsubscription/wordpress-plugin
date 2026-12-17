@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "code": 200,
+  "request_id": "10000000-0000-4000-8000-000000000101",
+  "method": "GET",
+  "path": "/v2/projects/40000000-0000-4000-8000-000000000001/oauth/discord/init",
+  "data": {
+    "authorization_url": "https://discord.com/oauth2/authorize?client_id=synthetic&state=synthetic&code_challenge=synthetic"
+  }
+}

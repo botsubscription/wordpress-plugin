@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "code": 200,
+  "request_id": "10000000-0000-4000-8000-000000000105",
+  "method": "DELETE",
+  "path": "/v2/projects/40000000-0000-4000-8000-000000000001/oauth/session",
+  "data": {
+    "revoked": true
+  }
+}

@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+run_id=$$
+network="botsubscription-checkout-test-${run_id}"
+container_db="botsubscription-checkout-db-${run_id}"
+container_wp="botsubscription-checkout-wp-${run_id}"
+port=${BOTSUBSCRIPTION_TEST_PORT:-18080}
+tmp_dir=$(mktemp -d "${root_dir}/tests/.tmp-XXXXXXXX")
+wordpress_image=${BOTSUBSCRIPTION_WP_IMAGE:-wordpress:6.5-php8.2-apache}
+wordpress_cli_image=${BOTSUBSCRIPTION_WP_CLI_IMAGE:-wordpress:cli-php8.2}
+mariadb_image=${BOTSUBSCRIPTION_DB_IMAGE:-mariadb:10.11}
+release_zip=${BOTSUBSCRIPTION_RELEASE_ZIP:-}
+test_path=/tests/integration
+
+cleanup() {
+	docker rm -f "${container_wp}" "${container_db}" >/dev/null 2>&1 || true
+	docker network rm "${network}" >/dev/null 2>&1 || true
+	rm -rf "${tmp_dir}"
+}
+
+wp_cli() {
+	docker run --rm --user 33:33 --volumes-from "${container_wp}" --network "${network}" \
+		-e WORDPRESS_DB_HOST="${container_db}" \
+		-e WORDPRESS_DB_USER=wordpress \
+		-e WORDPRESS_DB_PASSWORD \
+		-e WORDPRESS_DB_NAME=wordpress \
+		-e WORDPRESS_CONFIG_EXTRA="define('WP_ENVIRONMENT_TYPE', 'development');" \
+		"${wordpress_cli_image}" wp "$@"
+}
+
+trap cleanup EXIT
+db_password=$(openssl rand -hex 24)
+export WORDPRESS_DB_PASSWORD="${db_password}"
+export MARIADB_PASSWORD="${db_password}"
+
+docker network create "${network}" >/dev/null
+docker run -d --name "${container_db}" --network "${network}" \
+	-e MARIADB_DATABASE=wordpress \
+	-e MARIADB_USER=wordpress \
+	-e MARIADB_PASSWORD \
+	-e MARIADB_RANDOM_ROOT_PASSWORD=1 \
+	"${mariadb_image}" >/dev/null
+
+for attempt in $(seq 1 60); do
+	if docker exec "${container_db}" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1; then
+		break
+	fi
+	sleep 1
+done
+
+docker exec "${container_db}" healthcheck.sh --connect --innodb_initialized >/dev/null
+
+wordpress_mounts=(
+	-v "${root_dir}/tests/integration:/tests/integration:ro"
+	-v "${root_dir}/tests/fixtures:/tests/fixtures:ro"
+)
+
+if [[ -n "${release_zip}" ]]; then
+	if [[ ! -f "${release_zip}" ]]; then
+		printf 'Release ZIP not found: %s\n' "${release_zip}" >&2
+		exit 1
+	fi
+
+	cp "${release_zip}" "${tmp_dir}/plugin.zip"
+	chmod 0644 "${tmp_dir}/plugin.zip"
+	wordpress_mounts+=( -v "${tmp_dir}/plugin.zip:/release/plugin.zip:ro" )
+else
+	# Keep the checkout and its local configuration outside the web root.
+	mkdir -m 0755 "${tmp_dir}/plugin"
+	(
+		cd "${root_dir}"
+		find assets blocks includes templates -type f \
+			\( -name '*.php' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name block.json \) \
+			-exec cp --parents -t "${tmp_dir}/plugin/" -- {} +
+		cp botsubscription-checkout.php uninstall.php "${tmp_dir}/plugin/"
+		chmod -R a+rX "${tmp_dir}/plugin"
+	)
+	wordpress_mounts+=( -v "${tmp_dir}/plugin:/var/www/html/wp-content/plugins/botsubscription-checkout:ro" )
+fi
+
+docker run -d --name "${container_wp}" --network "${network}" -p "127.0.0.1:${port}:80" \
+	-e WORDPRESS_DB_HOST="${container_db}" \
+	-e WORDPRESS_DB_USER=wordpress \
+	-e WORDPRESS_DB_PASSWORD \
+	-e WORDPRESS_DB_NAME=wordpress \
+	-e WORDPRESS_CONFIG_EXTRA="define('WP_ENVIRONMENT_TYPE', 'development');" \
+	"${wordpress_mounts[@]}" \
+	"${wordpress_image}" >/dev/null
+
+for attempt in $(seq 1 60); do
+	if docker exec "${container_wp}" test -f /var/www/html/wp-config.php &&
+		curl --silent --fail --max-time 2 --output /dev/null "http://127.0.0.1:${port}/wp-includes/js/jquery/jquery.min.js"; then
+		break
+	fi
+	if (( attempt == 60 )); then
+		printf '%s\n' 'WordPress did not become ready on the test port.' >&2
+		exit 1
+	fi
+	sleep 1
+done
+
+admin_password=$(openssl rand -hex 24)
+wp_cli core install \
+	--url="http://127.0.0.1:${port}" \
+	--title='BotSubscription Checkout Test' \
+	--admin_user=admin \
+	--admin_password="${admin_password}" \
+	--admin_email=admin@example.invalid \
+	--skip-email
+
+if [[ -n "${release_zip}" ]]; then
+	wp_cli plugin install /release/plugin.zip --activate
+else
+	wp_cli plugin activate botsubscription-checkout
+fi
+
+wp_cli eval-file "${test_path}/foundation.php"
+wp_cli eval-file "${test_path}/local-api-flow.php"
+
+status=$(curl --silent \
+	--dump-header "${tmp_dir}/bootstrap.headers" \
+	--output "${tmp_dir}/bootstrap.json" \
+	--write-out '%{http_code}' \
+	"http://127.0.0.1:${port}/?rest_route=/botsubscription-checkout/v1/bootstrap")
+
+test "${status}" = '503'
+jq -e '.code == "botsubscription_checkout_configuration_required"' "${tmp_dir}/bootstrap.json" >/dev/null
+rg -qi '^cache-control:.*no-store' "${tmp_dir}/bootstrap.headers"
+rg -qi '^x-content-type-options:[[:space:]]*nosniff' "${tmp_dir}/bootstrap.headers"
+
+wp_cli eval-file "${test_path}/admin-flow.php" reset
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" save_invalid
+wp_cli eval-file "${test_path}/admin-flow.php" verify_invalid
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" save_scoped
+wp_cli eval-file "${test_path}/admin-flow.php" verify_scoped_rejected
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" save_local_connection
+wp_cli eval-file "${test_path}/admin-flow.php" verify_local_connection
+wp_cli eval-file "${test_path}/admin-flow.php" reset
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" save_connection_webhook_failed
+wp_cli eval-file "${test_path}/admin-flow.php" verify_auto_webhook_failure
+wp_cli eval-file "${test_path}/admin-flow.php" reset
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" save_connection
+wp_cli eval-file "${test_path}/admin-flow.php" verify_saved
+wp_cli eval-file "${test_path}/admin-flow.php" verify_login_discovery_invalid
+wp_cli eval-file "${test_path}/admin-flow.php" verify_login_discovery_unavailable
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" attempt_replace
+wp_cli eval-file "${test_path}/admin-flow.php" verify_credentials_locked
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" check_forbidden
+wp_cli eval-file "${test_path}/admin-flow.php" verify_forbidden
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" check_timeout
+wp_cli eval-file "${test_path}/admin-flow.php" verify_timeout
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" check
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" submit_report_unconfirmed
+wp_cli eval-file "${test_path}/admin-flow.php" verify_report_not_submitted
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" submit_report_failed
+wp_cli eval-file "${test_path}/admin-flow.php" verify_report_failed
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" submit_report_minimal
+wp_cli eval-file "${test_path}/admin-flow.php" verify_minimal_report_response
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" submit_report
+wp_cli eval-file "${test_path}/admin-flow.php" verify_report_submitted
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" create_page
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" change_project
+wp_cli eval-file "${test_path}/admin-flow.php" verify_registered
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" remove_credentials_with_webhook
+wp_cli eval-file "${test_path}/admin-flow.php" verify_credential_removal_blocked
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" test_webhook
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" unregister_webhook
+wp_cli eval-file "${test_path}/admin-flow.php" verify_removed
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" register_webhook
+wp_cli eval-file "${test_path}/admin-flow.php" verify_registered
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" unregister_webhook
+wp_cli eval-file "${test_path}/admin-flow.php" verify_removed
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" reconcile
+wp_cli eval-file "${test_path}/admin-flow.php" verify_reconcile_scheduled
+wp_cli eval-file "${test_path}/rendering-flow.php"
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" prepare_design
+wp_cli eval-file "${test_path}/admin-flow.php" verify_design_prepared
+
+block_page_id=$(wp_cli eval 'echo (int) get_option("botsubscription_checkout_settings")["checkout_page_id"];')
+return_url="http://127.0.0.1:${port}/?page_id=${block_page_id}&botsubscription_attempt=40000000-0000-4000-8000-000000000001&botsubscription_result=success"
+return_status=$(curl --silent --dump-header "${tmp_dir}/return.headers" --output /dev/null --write-out '%{http_code}' "${return_url}&token=example&PayerID=buyer")
+test "${return_status}" = '303'
+rg -qi '^referrer-policy: no-referrer' "${tmp_dir}/return.headers"
+rg -qi '^location: .*botsubscription_attempt=40000000-0000-4000-8000-000000000001&botsubscription_result=success' "${tmp_dir}/return.headers"
+if rg -qi '^location: .*(token=|payerid=)' "${tmp_dir}/return.headers"; then exit 1; fi
+test "$(curl --silent --output /dev/null --write-out '%{http_code}' "${return_url}")" = '200'
+shortcode_page_id=$(wp_cli option get botsubscription_checkout_test_shortcode_page_id)
+styled_page_id=$(wp_cli option get botsubscription_checkout_test_styled_page_id)
+block_status=$(curl --silent --output "${tmp_dir}/block-page.html" --write-out '%{http_code}' "http://127.0.0.1:${port}/?page_id=${block_page_id}")
+shortcode_status=$(curl --silent --output "${tmp_dir}/shortcode-page.html" --write-out '%{http_code}' "http://127.0.0.1:${port}/?page_id=${shortcode_page_id}")
+styled_status=$(curl --silent --output "${tmp_dir}/styled-page.html" --write-out '%{http_code}' "http://127.0.0.1:${port}/?page_id=${styled_page_id}")
+curl --silent --output "${tmp_dir}/home-page.html" "http://127.0.0.1:${port}/"
+
+test "${block_status}" = '200'
+test "${shortcode_status}" = '200'
+test "${styled_status}" = '200'
+rg -q 'data-botsubscription-checkout' "${tmp_dir}/block-page.html"
+rg -q 'Selected checkout page content' "${tmp_dir}/block-page.html"
+rg -q 'assets/js/checkout.js' "${tmp_dir}/block-page.html"
+rg -q 'assets/css/checkout.css' "${tmp_dir}/block-page.html"
+rg -q 'botsubscription-checkout--compact' "${tmp_dir}/shortcode-page.html"
+rg -q 'botsubscription-checkout__title screen-reader-text' "${tmp_dir}/shortcode-page.html"
+! rg -q 'BotSubscription checkout' "${tmp_dir}/shortcode-page.html"
+rg -q 'wp-block-botsubscription-checkout' "${tmp_dir}/styled-page.html"
+rg -q 'designer-checkout' "${tmp_dir}/styled-page.html"
+rg -q 'has-black-background-color' "${tmp_dir}/styled-page.html"
+rg -q 'has-white-color' "${tmp_dir}/styled-page.html"
+rg -q 'border-radius:23px' "${tmp_dir}/styled-page.html"
+! rg -q 'assets/js/checkout.js' "${tmp_dir}/home-page.html"
+! rg -q 'synthetic-project-api-key|40000000-0000-4000-8000-000000000001|Authorization' "${tmp_dir}/block-page.html" "${tmp_dir}/shortcode-page.html" "${tmp_dir}/styled-page.html"
+
+wp_cli eval-file "${test_path}/checkout-flow.php"
+wp_cli eval-file "${test_path}/webhook-flow.php"
+wp_cli eval-file "${test_path}/failure-flow.php"
+wp_cli eval-file "${test_path}/retention-flow.php"
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" remove_credentials_unconfirmed
+wp_cli eval-file "${test_path}/admin-flow.php" verify_credential_removal_blocked
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" remove_credentials
+wp_cli eval-file "${test_path}/admin-flow.php" verify_credentials_removed
+
+wp_cli plugin deactivate botsubscription-checkout
+wp_cli eval-file "${test_path}/deactivation.php"
+wp_cli eval-file "${test_path}/uninstall-preserve.php"
+
+wp_cli eval-file "${test_path}/upgrade-flow.php" prepare
+wp_cli plugin activate botsubscription-checkout
+wp_cli eval-file "${test_path}/upgrade-flow.php" verify
+wp_cli plugin deactivate botsubscription-checkout
+wp_cli eval-file "${test_path}/uninstall-delete.php"
+
+docker logs "${container_wp}" >"${tmp_dir}/wordpress.log" 2>&1
+
+if rg -i 'fatal error|uncaught|parse error|wordpress database error|PHP (warning|notice|deprecated).*botsubscription' "${tmp_dir}/wordpress.log"; then
+	exit 1
+fi
+
+printf 'WordPress integration checks passed (%s).\n' "${wordpress_image}"

@@ -1,0 +1,12 @@
+{
+  "code": 200,
+  "data": {
+    "authenticated": false,
+    "token": null,
+    "expires_at": null,
+    "allowed_platforms": [
+      "discord",
+      "telegram"
+    ]
+  }
+}

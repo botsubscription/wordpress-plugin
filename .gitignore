@@ -1,0 +1,47 @@
+# Keep local workspaces and configuration outside the public source tree.
+/*
+!/.gitignore
+!/CHANGELOG.md
+!/LICENSE
+!/README.md
+!/SECURITY.md
+!/botsubscription-checkout.php
+!/composer.json
+!/composer.lock
+!/package.json
+!/phpcs.xml.dist
+!/readme.txt
+!/uninstall.php
+!/assets/
+!/blocks/
+!/docs/
+!/includes/
+!/scripts/
+!/templates/
+!/tests/
+
+# Dependencies, test output and local credentials.
+node_modules/
+vendor/
+/tests/.tmp-*/
+*.zip
+.env
+.env.*
+wp-config.php
+auth.json
+*.pem
+*.key
+*.p12
+*.sql
+*.sql.gz
+*.log
+
+# Downloaded support reports contain site URLs and project identifiers.
+botsubscription-checkout-support*.json
+
+# Operating system and editor files.
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

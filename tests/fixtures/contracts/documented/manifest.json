@@ -1,0 +1,72 @@
+{
+  "fixture_set": "documented-synthetic-v1",
+  "captured_from_upstream": false,
+  "fixtures": [
+    {
+      "file": "common-validation-error.json",
+      "contract": "REST validation-error envelope",
+      "source_section": "API Documentation / Common Response Format",
+      "limitation": "The references contain inconsistent optional envelope fields; this records only the documented validation example."
+    },
+    {
+      "file": "oauth-exchange-success.json",
+      "contract": "OAuth exchange success",
+      "source_section": "API Documentation / OAuth & Authentication / Token Exchange",
+      "limitation": "The token is a nonfunctional synthetic string and no failure envelope is fully frozen."
+    },
+    {
+      "file": "oauth-session-unauthenticated.json",
+      "contract": "Project session unauthenticated state",
+      "source_section": "API Documentation / OAuth & Authentication / Session Management",
+      "limitation": "Allowed platforms vary by project; both documented platform values are represented."
+    },
+    {
+      "file": "merchant-accounts-provider-map.json",
+      "contract": "Project merchant-account provider map",
+      "source_section": "Confirmed Project Merchant Accounts response contract",
+      "limitation": "Synthetic account values exercise the confirmed provider-keyed map and installed_merchant_accounts lists; the envelope total counts providers, not accounts."
+    },
+    {
+      "file": "webhook-test.json",
+      "contract": "Outbound webhook.test envelope",
+      "source_section": "Webhook Reference / Event Catalog / webhook.test",
+      "limitation": "No signature vector is included because HMAC key byte interpretation is not confirmed."
+    },
+    {
+      "file": "webhook-payment-request-completed.json",
+      "contract": "Outbound payment-request.completed envelope",
+      "source_section": "Webhook Reference / Event Catalog / payment-request.completed",
+      "limitation": "Optional fields are included to exercise the documented enriched completion shape."
+    },
+    {
+      "file": "webhook-payment-request-failed.json",
+      "contract": "Outbound payment-request.failed envelope",
+      "source_section": "Webhook Reference / Event Catalog / payment-request.failed",
+      "limitation": "Cancellation and expiry use the same documented data shape but still require target-release emission confirmation."
+    },
+    {
+      "file": "live-ready.json",
+      "contract": "Socket.IO ready system message",
+      "source_section": "Live Updates Protocol Reference / Outgoing System Messages / ready",
+      "limitation": "This is the message payload, not a Socket.IO transport frame."
+    },
+    {
+      "file": "live-payment-request-updated.json",
+      "contract": "Socket.IO payment-request.updated broadcast payload",
+      "source_section": "Live Updates Protocol Reference / Broadcast Events / payment-request.updated",
+      "limitation": "This is a local-project example and therefore omits gross_amount."
+    },
+    {
+      "file": "live-subscription-closed.json",
+      "contract": "Socket.IO subscription.closed broadcast payload",
+      "source_section": "Live Updates Protocol Reference / Broadcast Events / subscription.closed",
+      "limitation": "This is the named-event payload, not a Socket.IO transport frame."
+    },
+    {
+      "file": "live-session-revoked.json",
+      "contract": "Socket.IO session.revoked infrastructure payload",
+      "source_section": "Live Updates Protocol Reference / Infrastructure Events / session.revoked",
+      "limitation": "The event name is carried by Socket.IO and is not repeated in this payload."
+    }
+  ]
+}

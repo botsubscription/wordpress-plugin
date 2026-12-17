@@ -1,0 +1,13 @@
+{
+  "ok": false,
+  "request_id": "10000000-0000-4000-8000-000000000001",
+  "method": "POST",
+  "path": "/v2/example",
+  "code": 422,
+  "errors": [
+    {
+      "message": "Field validation failed",
+      "error_code": "VALIDATION_ERROR"
+    }
+  ]
+}

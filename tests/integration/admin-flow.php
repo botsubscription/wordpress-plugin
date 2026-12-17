@@ -1,0 +1,982 @@
+<?php
+
+if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
+	exit( 1 );
+}
+
+use BotSubscription\Checkout\Admin\AdminPage;
+use BotSubscription\Checkout\Admin\ConnectionController;
+use BotSubscription\Checkout\Admin\ConnectionValidator;
+use BotSubscription\Checkout\Admin\SupportController;
+use BotSubscription\Checkout\Api\Client;
+use BotSubscription\Checkout\Checkout\StorefrontService;
+use BotSubscription\Checkout\Config\ApiConfiguration;
+use BotSubscription\Checkout\Config\PluginConfiguration;
+use BotSubscription\Checkout\Security\SecretProtector;
+use BotSubscription\Checkout\Storage\AttemptRepository;
+use BotSubscription\Checkout\Storage\OptionRepository;
+use BotSubscription\Checkout\Storage\WebhookEventRepository;
+use BotSubscription\Checkout\Support\Diagnostics;
+use BotSubscription\Checkout\Support\ApiTraceRecorder;
+use BotSubscription\Checkout\Support\Logger;
+use BotSubscription\Checkout\Support\Redactor;
+use BotSubscription\Checkout\Webhooks\WebhookRegistrationService;
+
+$operation = (string) ( $args[0] ?? '' );
+if ( ! in_array( $operation, array( 'save_local_connection', 'verify_local_connection' ), true ) ) {
+	// Exercise public webhook registration without routing any traffic outside the HTTP mock.
+	add_filter(
+		'rest_url',
+		static function ( string $url, string $path ): string {
+			return str_ends_with( $path, '/webhooks' ) ? 'https://example.org/wp-json/' . ltrim( $path, '/' ) : $url;
+		},
+		10,
+		2
+	);
+}
+$project_id              = '40000000-0000-4000-8000-000000000001';
+$api_key                 = 'synthetic-project-api-key-for-integration-tests';
+$invalid_api_key         = 'synthetic-invalid-project-api-key-for-tests';
+$webhook_id              = 'a0000000-0000-4000-8000-000000000001';
+$secret                  = str_repeat( 'a', 64 );
+$unauthorized_request_id = 'b0000000-0000-4000-8000-000000000001';
+$forbidden_request_id    = 'b0000000-0000-4000-8000-000000000002';
+$scoped_request_id       = 'b0000000-0000-4000-8000-000000000006';
+$report_request_id       = 'b0000000-0000-4000-8000-000000000003';
+$report_failure_id       = 'b0000000-0000-4000-8000-000000000004';
+$report_malformed_id     = 'b0000000-0000-4000-8000-000000000005';
+$report_id               = 'c0000000-0000-4000-8000-000000000001';
+$merchant_account_ids    = array(
+	'nowpayments'           => '60000000-0000-4000-8000-000000000001',
+	'paystack'              => '60000000-0000-4000-8000-000000000002',
+	'fastspring'            => '60000000-0000-4000-8000-000000000003',
+	'nowpayments_secondary' => '60000000-0000-4000-8000-000000000004',
+);
+$protector               = new SecretProtector();
+
+$fail = static function ( string $message ): never {
+	fwrite( STDERR, 'Failed: ' . $message . PHP_EOL );
+	exit( 1 );
+};
+
+$assert = static function ( bool $condition, string $message ) use ( $fail ): void {
+	if ( ! $condition ) {
+		$fail( $message );
+	}
+};
+
+$response = static function ( int $status, array $body = array() ): array {
+	return array(
+		'headers'  => array( 'content-type' => 'application/json' ),
+		'body'     => array() === $body ? '' : wp_json_encode( $body, JSON_UNESCAPED_SLASHES ),
+		'response' => array(
+			'code'    => $status,
+			'message' => 'Synthetic response',
+		),
+		'cookies'  => array(),
+		'filename' => null,
+	);
+};
+
+$http_filter = static function ( $preempt, array $request, string $url ) use ( $operation, $api_key, $invalid_api_key, $project_id, $webhook_id, $secret, $unauthorized_request_id, $forbidden_request_id, $scoped_request_id, $report_request_id, $report_failure_id, $report_malformed_id, $report_id, $merchant_account_ids, $response, $fail ) {
+	$method           = strtoupper( (string) ( $request['method'] ?? 'GET' ) );
+	$path             = (string) wp_parse_url( $url, PHP_URL_PATH );
+	$expected_api_key = 'save_invalid' === $operation ? $invalid_api_key : $api_key;
+
+	if ( ! str_starts_with( $url, ApiConfiguration::base_url() . '/v2/' ) ) {
+		if ( isset( $request['headers']['X-Request-ID'] ) ) {
+			$fail( 'admin request left the configured API origin' );
+		}
+
+		return $response( 204 );
+	}
+
+	if ( '/v2/ping' !== $path && ! str_ends_with( $path, '/oauth/session' ) && ( $request['headers']['Authorization'] ?? '' ) !== 'Bearer ' . $expected_api_key ) {
+		$fail( 'admin request omitted server authorization' );
+	}
+
+	$envelope = static fn ( int $code, mixed $data ): array => array(
+		'ok'         => true,
+		'request_id' => wp_generate_uuid4(),
+		'code'       => $code,
+		'data'       => $data,
+	);
+
+	if ( 'GET' === $method && '/v2/ping' === $path ) {
+		return $response( 200, $envelope( 200, array( 'status' => 'ok' ) ) );
+	}
+
+	if ( 'GET' === $method && '/v2/projects/' . $project_id . '/oauth/session' === $path ) {
+		if ( isset( $request['headers']['Authorization'] ) ) {
+			$fail( 'login readiness sent a site credential to the customer session probe' );
+		}
+		if ( 'verify_login_discovery_unavailable' === $operation ) {
+			return $response( 503, array( 'code' => 503 ) );
+		}
+		return $response(
+			200,
+			$envelope(
+				200,
+				array(
+					'authenticated'     => false,
+					'allowed_platforms' => 'verify_login_discovery_invalid' === $operation ? array() : array( 'discord' ),
+				)
+			)
+		);
+	}
+
+	if ( 'GET' === $method && str_contains( $path, '/plans' ) ) {
+		if ( 'check_timeout' === $operation ) {
+			return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 15000 milliseconds' );
+		}
+
+		if ( 'save_invalid' === $operation ) {
+			return $response(
+				401,
+				array(
+					'ok'         => false,
+					'request_id' => $unauthorized_request_id,
+					'code'       => 401,
+					'error'      => array( 'error_code' => 'UNAUTHORIZED' ),
+				)
+			);
+		}
+
+		$plans = array();
+		if ( 'save_connection' === $operation ) {
+			$plans[] = array(
+				'plan_id'       => wp_generate_uuid4(),
+				'plan_name'     => 'Universal membership',
+				'plan_price'    => '29.99',
+				'plan_currency' => 'USD',
+				'is_universal'  => true,
+				'plan_targets'  => array(),
+			);
+		}
+		$body          = $envelope( 200, $plans );
+		$body['total'] = count( $plans );
+		return $response( 200, $body );
+	}
+
+	if ( 'GET' === $method && '/v2/projects/' . $project_id . '/settings/environment' === $path ) {
+		return $response( 200, $envelope( 200, array( 'environment' => 'sandbox' ) ) );
+	}
+
+	if ( 'GET' === $method && str_contains( $path, '/merchant-accounts' ) ) {
+		if ( 'check_forbidden' === $operation ) {
+			return $response(
+				403,
+				array(
+					'ok'         => false,
+					'request_id' => $forbidden_request_id,
+					'code'       => 403,
+					'error'      => array( 'error_code' => 'FORBIDDEN' ),
+				)
+			);
+		}
+
+		$body          = $envelope(
+			200,
+			array(
+				'nowpayments' => array(
+					'installed_merchant_accounts' => array(
+						array(
+							'merchant_account_id'  => $merchant_account_ids['nowpayments'],
+							'provider'             => 'nowpayments',
+							'label'                => 'Cryptocurrency',
+							'active'               => true,
+							'environment'          => 'sandbox',
+							'supported_currencies' => array( 'USD' ),
+						),
+						array(
+							'merchant_account_id'  => $merchant_account_ids['nowpayments_secondary'],
+							'provider'             => 'nowpayments',
+							'label'                => 'Cryptocurrency backup',
+							'active'               => true,
+							'environment'          => 'sandbox',
+							'supported_currencies' => array( 'USD' ),
+						),
+					),
+				),
+				'paystack'    => array(
+					'installed_merchant_accounts' => array(
+						array(
+							'merchant_account_id'  => $merchant_account_ids['paystack'],
+							'provider'             => 'paystack',
+							'label'                => 'Paystack',
+							'active'               => true,
+							'environment'          => 'production',
+							'supported_currencies' => array( 'NGN', 'USD' ),
+						),
+					),
+				),
+				'fastspring'  => array(
+					'installed_merchant_accounts' => array(
+						array(
+							'merchant_account_id'  => $merchant_account_ids['fastspring'],
+							'provider'             => 'fastspring',
+							'label'                => 'FastSpring',
+							'active'               => true,
+							'environment'          => 'production',
+							'supported_currencies' => array( 'USD', 'EUR' ),
+						),
+					),
+				),
+			)
+		);
+		$body['total'] = 3;
+
+		return $response( 200, $body );
+	}
+
+	if ( 'GET' === $method && preg_match( '#^/v2/projects/' . preg_quote( $project_id, '#' ) . '/payment-requests/[0-9a-f-]{36}$#', $path ) ) {
+		if ( 'save_scoped' === $operation ) {
+			return $response(
+				403,
+				array(
+					'ok'         => false,
+					'request_id' => $scoped_request_id,
+					'code'       => 403,
+					'error'      => array( 'error_code' => 'FORBIDDEN' ),
+				)
+			);
+		}
+
+		return $response(
+			404,
+			array(
+				'ok'         => false,
+				'request_id' => wp_generate_uuid4(),
+				'code'       => 404,
+				'error'      => array( 'error_code' => 'NOT_FOUND' ),
+			)
+		);
+	}
+
+	if ( 'POST' === $method && '/v2/projects/' . $project_id . '/reports' === $path ) {
+		$body    = json_decode( (string) ( $request['body'] ?? '' ), true );
+		$encoded = wp_json_encode( $body, JSON_UNESCAPED_SLASHES );
+		$logs    = is_string( $body['console_logs'] ?? null ) ? json_decode( $body['console_logs'], true ) : null;
+
+		if ( ! is_array( $body )
+			|| 'platform' !== ( $body['target'] ?? null )
+			|| '' === (string) ( $body['title'] ?? '' )
+			|| '' === (string) ( $body['description'] ?? '' )
+			|| ! is_string( $body['console_logs'] ?? null )
+			|| strlen( $body['console_logs'] ) > PluginConfiguration::MAX_REPORT_CONSOLE_BYTES
+			|| ! is_array( $logs )
+			|| count( $logs ) > 5
+			|| ! is_array( $body['metadata'] ?? null )
+			|| ! is_string( $encoded )
+			|| ! str_contains( $encoded, ApiConfiguration::base_url() . '/v2/projects/' . $project_id . '/' )
+			|| str_contains( $encoded, $api_key )
+			|| str_contains( $encoded, $secret )
+		) {
+			$fail( 'support report payload is incomplete or not redacted' );
+		}
+
+		if ( 'submit_report_failed' === $operation ) {
+			return $response(
+				429,
+				array(
+					'ok'         => false,
+					'request_id' => $report_failure_id,
+					'code'       => 429,
+					'error'      => array( 'error_code' => 'RATE_LIMITED' ),
+				)
+			);
+		}
+
+		if ( 'submit_report_minimal' === $operation ) {
+			$body               = $envelope( 201, array( 'id' => $report_id ) );
+			$body['request_id'] = $report_malformed_id;
+
+			return $response( 201, $body );
+		}
+
+		$body               = $envelope(
+			201,
+			array(
+				'id'         => $report_id,
+				'title'      => 'BotSubscription Checkout diagnostic',
+				'created_at' => gmdate( 'c' ),
+			)
+		);
+		$body['request_id'] = $report_request_id;
+
+		return $response( 201, $body );
+	}
+
+	if ( 'POST' === $method && str_ends_with( $path, '/integrations/webhooks' ) ) {
+		if ( 'save_local_connection' === $operation ) {
+			$fail( 'Loopback checkout must skip webhook registration.' );
+		}
+		if ( 'save_connection_webhook_failed' === $operation ) {
+			return $response(
+				503,
+				array(
+					'ok'         => false,
+					'request_id' => wp_generate_uuid4(),
+					'code'       => 503,
+					'error'      => array( 'error_code' => 'UPSTREAM_UNAVAILABLE' ),
+				)
+			);
+		}
+
+		$body = json_decode( (string) ( $request['body'] ?? '' ), true );
+		if ( ! is_array( $body ) || ! str_contains( (string) ( $body['url'] ?? '' ), '/botsubscription-checkout/v1/webhooks' ) ) {
+			$fail( 'webhook registration URL is invalid' );
+		}
+
+		return $response(
+			201,
+			$envelope(
+				201,
+				array(
+					'id'     => $webhook_id,
+					'url'    => (string) $body['url'],
+					'secret' => $secret,
+				)
+			)
+		);
+	}
+
+	if ( 'POST' === $method && str_ends_with( $path, '/integrations/webhooks/' . $webhook_id . '/test' ) ) {
+		return $response( 202, $envelope( 202, array( 'status' => 'queued' ) ) );
+	}
+
+	if ( 'DELETE' === $method && str_ends_with( $path, '/integrations/webhooks/' . $webhook_id ) ) {
+		return $response( 204 );
+	}
+
+	$fail( 'unexpected admin upstream request: ' . $method . ' ' . $url );
+};
+
+if ( 'reset' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+
+	$settings['project_id'] = '';
+	$settings['api_key']    = '';
+
+	$settings['webhook_id']          = '';
+	$settings['webhook_secret']      = '';
+	$settings['webhook_auto_repair'] = true;
+
+	$settings['checkout_page_id'] = 0;
+	$settings['debug_enabled']    = false;
+
+	$settings['last_health_check_at']          = '';
+	$settings['last_health_check_code']        = '';
+	$settings['last_health_check_stage']       = '';
+	$settings['last_health_check_http_status'] = 0;
+	$settings['last_health_check_request_id']  = '';
+	$settings['last_health_check_target']      = '';
+
+	$settings['last_webhook_registration_at']          = '';
+	$settings['last_webhook_registration_code']        = '';
+	$settings['last_webhook_registration_http_status'] = 0;
+	$settings['last_webhook_registration_request_id']  = '';
+
+	$settings['last_support_report_at']          = '';
+	$settings['last_support_report_code']        = '';
+	$settings['last_support_report_http_status'] = 0;
+	$settings['last_support_report_request_id']  = '';
+	$settings['last_support_report_id']          = '';
+	( new OptionRepository() )->save( $settings );
+	delete_option( PluginConfiguration::API_DIAGNOSTICS_OPTION );
+	delete_transient( 'botsubscription_checkout_storefront' );
+	fwrite( STDOUT, "Admin flow reset.\n" );
+	exit( 0 );
+}
+
+$render_admin = static function ( string $section = 'health' ) use ( $protector ): string {
+	$options    = new OptionRepository();
+	$redactor   = new Redactor();
+	$traces     = new ApiTraceRecorder( $redactor );
+	$logger     = new Logger( $options, $redactor );
+	$client     = new Client( $options, $protector, $logger, $traces );
+	$storefront = new StorefrontService( $client );
+	$validator  = new ConnectionValidator( $client, $storefront );
+	$webhooks   = new WebhookRegistrationService( $options, $protector, $client );
+	$page       = new AdminPage( $options, $protector, $validator, $logger, $webhooks, $traces );
+
+	wp_set_current_user( 1 );
+	set_current_screen( 'toplevel_page_botsubscription-checkout' );
+	ob_start();
+	$page->render( $section );
+
+	return (string) ob_get_clean();
+};
+
+if ( 'verify_local_connection' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$markup   = $render_admin();
+	$assert( 'OK' === $settings['last_health_check_code'] && '' === $settings['webhook_id'], 'Loopback checkout keeps verified credentials without registration.' );
+	$assert( '' === $settings['last_webhook_registration_at'] && false === wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ), 'Loopback checkout does not attempt or schedule webhook registration.' );
+	$assert( str_contains( $markup, 'Local polling only' ) && ! str_contains( $markup, 'Retry webhook registration' ) && ! str_contains( $markup, 'no verified webhook' ), 'Local polling has an actionable readiness state.' );
+	exit( 0 );
+}
+
+if ( 'verify_invalid' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( '' === $settings['project_id'], 'invalid project credentials were persisted' );
+	$assert( '' === $settings['api_key'], 'invalid API key was persisted' );
+	$assert( 'UNAUTHORIZED' === $settings['last_health_check_code'], 'invalid credential failure code was not persisted' );
+	$assert( 'plans' === $settings['last_health_check_stage'], 'invalid credential failure stage was not persisted' );
+	$assert( 401 === (int) $settings['last_health_check_http_status'], 'invalid credential HTTP status was not persisted' );
+	$assert( $unauthorized_request_id === $settings['last_health_check_request_id'], 'invalid credential request ID was not persisted' );
+	$assert( 'candidate' === $settings['last_health_check_target'], 'candidate validation target was not persisted' );
+	$markup = $render_admin();
+	$assert( str_contains( $markup, 'The API key was rejected' ), 'invalid credential guidance is not actionable' );
+	$assert( ! str_contains( $markup, $invalid_api_key ), 'invalid API key appears in administrator output' );
+	fwrite( STDOUT, "Invalid credentials were rejected before storage.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_scoped_rejected' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( '' === $settings['project_id'], 'restricted project credentials were persisted' );
+	$assert( '' === $settings['api_key'], 'restricted API key was persisted' );
+	$assert( 'FORBIDDEN' === $settings['last_health_check_code'], 'restricted API key failure code was not persisted' );
+	$assert( 'reconciliation' === $settings['last_health_check_stage'], 'restricted API key failure stage was not persisted' );
+	$assert( 403 === (int) $settings['last_health_check_http_status'], 'restricted API key HTTP status was not persisted' );
+	$assert( $scoped_request_id === $settings['last_health_check_request_id'], 'restricted API key request ID was not persisted' );
+	$assert( str_contains( $render_admin(), 'unrestricted payment reconciliation' ), 'restricted API key guidance is not actionable' );
+	fwrite( STDOUT, "Restricted API keys are rejected before storage.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_saved' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( true === $settings['hide_coupon_field'], 'coupon visibility was not saved' );
+	$assert( 1 === preg_match( '/<input\b[^>]*name="hide_coupon_field"[^>]*\schecked\s*=/', $render_admin( 'checkout' ) ), 'coupon visibility control was not checked' );
+	$assert( $project_id === $settings['project_id'], 'verified project was not saved' );
+	$assert( $api_key === $protector->decrypt( (string) $settings['api_key'] ), 'verified API key was not protected and saved' );
+	$assert( 'OK' === $settings['last_health_check_code'], 'successful pre-save validation was not persisted' );
+	$assert( 'stored' === $settings['last_health_check_target'], 'successful connection was not marked as stored' );
+	$assert( 'sandbox' === $settings['last_health_check_environment'] && 2 === (int) $settings['last_health_check_merchant_account_count'], 'connection counts matching accounts independently of the provider total' );
+	$assert( 1 === (int) $settings['last_health_check_without_chats'] && str_contains( $render_admin(), 'Plans without chat access: 1' ), 'successful connection warns about plans without chat targets' );
+	$assert( $webhook_id === $settings['webhook_id'], 'webhook was not registered automatically after connection' );
+	$assert( $secret === $protector->decrypt( (string) $settings['webhook_secret'] ), 'automatic webhook secret was not protected' );
+	$markup = $render_admin( 'connection' );
+	$assert( str_contains( $markup, 'API credentials passed the last connection check' ), 'verified API credential indicator is missing' );
+	$overview = $render_admin( 'overview' );
+	foreach ( array( 'connection', 'checkout', 'pages', 'data', 'health', 'support' ) as $section ) {
+		$assert( str_contains( $overview, AdminPage::url( $section ) ), 'overview links to each administration page' );
+	}
+	$assert( ! str_contains( $overview, '<form' ) && ! str_contains( $markup, 'name="hide_coupon_field"' ), 'overview and connection do not include unrelated settings' );
+	$assert( str_contains( $render_admin( 'data' ), 'name="attempt_retention_days"' ) && ! str_contains( $render_admin( 'data' ), 'name="checkout_page_id"' ), 'retention settings have a dedicated form' );
+	$markup .= $render_admin() . $render_admin( 'support' );
+	$assert( str_contains( $markup, '<details class="botsubscription-checkout-disconnect">' ), 'credential removal is separate from ordinary settings' );
+	$assert( str_contains( $markup, 'Before going live, test sign-in, a sandbox payment' ), 'API readiness must not imply a verified purchase' );
+	$assert( str_contains( $markup, 'Scheduled; execution not verified' ), 'scheduled task evidence must not imply successful execution' );
+	$assert( str_contains( $markup, 'Delivery has not been observed.' ), 'registered webhook without receipt must explain the delivery evidence gap' );
+	$assert( str_contains( $markup, 'An API key is saved securely' ), 'saved API key indicator is missing' );
+	$assert( 1 === preg_match( '/id="botsubscription-project-id"[^>]*disabled/', $markup ), 'saved project field is not disabled' );
+	$assert( 1 === preg_match( '/id="botsubscription-api-key"[^>]*disabled/', $markup ), 'saved API key field is not disabled' );
+	$assert( 0 === preg_match( '/id="botsubscription-project-id"[^>]*name="project_id"/', $markup ), 'saved project field remains submittable' );
+	$assert( 0 === preg_match( '/id="botsubscription-api-key"[^>]*name="api_key"/', $markup ), 'saved API key field remains submittable' );
+	$assert( str_contains( $markup, 'Saved securely. Remove credentials to change.' ), 'locked API key guidance is missing' );
+	$assert( str_contains( $markup, 'Remove saved credentials' ), 'credential removal flow is not discoverable' );
+	$assert( ! str_contains( $markup, 'Retry webhook registration' ), 'webhook retry is shown after automatic registration succeeded' );
+	$assert( str_contains( $markup, 'Download redacted support report' ), 'support report action is not discoverable' );
+	$assert( str_contains( $markup, 'Report diagnostics to BotSubscription' ), 'direct support report action is not discoverable' );
+	$assert( ! str_contains( $markup, $api_key ), 'administrator output reveals the API key' );
+	$assert( ! str_contains( $markup, 'PROBE_NOT_FOUND' ) && ! str_contains( $markup, '>NOT_FOUND<' ), 'expected reconciliation probe is presented as an API failure' );
+	$traces       = new ApiTraceRecorder( new Redactor() );
+	$reference    = wp_generate_uuid4();
+	$request_body = array(
+		'plan_id' => $reference,
+		'email'   => 'private-field',
+	);
+	$traces->record( 'GET', 'https://api.example.test/oauth/session', wp_generate_uuid4(), array(), null, 200, '{"data":{"display_name":"private login"}}', array(), 'OK', 20 );
+	$traces->record( 'GET', 'https://api.example.test/plans', wp_generate_uuid4(), array(), null, 502, 'private proxy page', array(), 'MALFORMED_RESPONSE', 20 );
+	$traces->record( 'POST', 'https://api.example.test/payment-requests', $reference, array(), $request_body, 400, '{"error":{"message":"Paystack key sk_test_0123456789abcdef rejected for buyer@example.test","error_code":"BAD_REQUEST","detail":"private response detail"}}', array(), 'BAD_REQUEST', 20 );
+	$stored = wp_json_encode( get_option( PluginConfiguration::API_DIAGNOSTICS_OPTION ) );
+	$assert( ! str_contains( $stored, 'private-field' ) && ! str_contains( $stored, 'private response detail' ) && ! str_contains( $stored, 'private login' ) && ! str_contains( $stored, 'private proxy page' ), 'diagnostics persisted private fields or non-JSON response text' );
+	$assert( ! str_contains( $stored, 'sk_test_0123456789abcdef' ) && ! str_contains( $stored, 'buyer@example.test' ), 'diagnostics persisted a credential or address from an upstream error message' );
+	$errors = $render_admin( 'support' );
+	$assert( str_contains( $errors, 'Recent API errors' ) && str_contains( $errors, $reference ) && str_contains( $errors, 'BAD_REQUEST' ), 'support references identify recent API errors' );
+	$assert( str_contains( $errors, 'Paystack key [redacted] rejected for [redacted]' ), 'support shows the redacted upstream error message' );
+	$assert( str_contains( $errors, '&quot;support_reference&quot;: &quot;' . $reference ) && str_contains( $errors, 'data-bs-copy=' ), 'support details can be copied with their reference' );
+	$assert( strpos( $errors, 'Recent API errors' ) < strpos( $errors, 'Report a problem' ), 'recent API errors are visible before the report card' );
+	$assert( str_contains( $errors, 'plan_id' ) && str_contains( $errors, 'body_sha256' ) && ! str_contains( $errors, 'private-field' ) && ! str_contains( $errors, 'private response detail' ) && ! str_contains( $errors, 'https://api.example.test/payment-requests' ), 'support details contain only selected fields' );
+	$assert( str_contains( $errors, wp_date( (string) get_option( 'date_format' ) ) ) && 1 !== preg_match( '/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/', $errors ), 'support times use the site date and time settings' );
+	$schedules = array();
+	foreach ( array( PluginConfiguration::RECONCILIATION_HOOK, PluginConfiguration::CLEANUP_HOOK ) as $hook ) {
+		$schedules[ $hook ] = wp_get_scheduled_event( $hook );
+		$assert( false !== $schedules[ $hook ], 'operational schedule fixture is missing' );
+		wp_clear_scheduled_hook( $hook );
+	}
+	$missing_markup = $render_admin();
+	$assert( str_contains( $missing_markup, 'Background payment recovery is missing or overdue.' ), 'missing recovery schedule must have actionable guidance' );
+	$assert( str_contains( $missing_markup, 'Privacy cleanup is missing or overdue.' ), 'missing cleanup schedule must have actionable guidance' );
+	$assert( strpos( $missing_markup, 'Privacy cleanup is missing or overdue.' ) < strpos( $missing_markup, 'bs-admin-card' ), 'privacy cleanup fault must precede settings' );
+	$assert( 2 === substr_count( $missing_markup, 'Error: task is not scheduled' ), 'missing schedules must be visible in readiness details' );
+	$assert( str_contains( $missing_markup, 'Restore missing schedules' ), 'missing schedule repair action is not discoverable' );
+	$repair_redirect = static function ( string $location ): never {
+		throw new RuntimeException( $location );
+	};
+	$repair_die      = static function (): Closure {
+		return static function (): never {
+			throw new RuntimeException( 'repair_denied' );
+		};
+	};
+	$repair_http     = static function () use ( $fail ): never {
+		$fail( 'local schedule repair made an HTTP request' );
+	};
+	add_filter( 'wp_redirect', $repair_redirect, -100 );
+	add_filter( 'wp_die_handler', $repair_die );
+	add_filter( 'pre_http_request', $repair_http, -100 );
+	$repair = static function () use ( $assert ): string {
+		try {
+			do_action( 'admin_post_' . ConnectionController::RESTORE_SCHEDULES_ACTION );
+		} catch ( RuntimeException $exception ) {
+			return $exception->getMessage();
+		}
+		$assert( false, 'schedule repair did not redirect or deny access' );
+		return '';
+	};
+	wp_set_current_user( 0 );
+	$assert( 'repair_denied' === $repair(), 'schedule repair allowed an unauthorized user' );
+	wp_set_current_user( 1 );
+	$_REQUEST['_wpnonce'] = 'invalid';
+	$assert( 'repair_denied' === $repair(), 'schedule repair allowed an invalid nonce' );
+	foreach ( $schedules as $hook => $event ) {
+		$assert( false === wp_next_scheduled( $hook ), 'denied repair changed a schedule' );
+	}
+	$_REQUEST['_wpnonce'] = wp_create_nonce( ConnectionController::RESTORE_SCHEDULES_ACTION );
+	$assert( str_contains( $repair(), 'schedules_restored' ), 'missing schedules were not restored' );
+	$repaired = array();
+	foreach ( $schedules as $hook => $event ) {
+		$repaired[ $hook ] = wp_get_scheduled_event( $hook );
+		$assert( $event->schedule === $repaired[ $hook ]->schedule, 'restored recurrence differs from activation' );
+	}
+	$assert( str_contains( $repair(), 'schedules_restored' ), 'repeated repair failed' );
+	foreach ( $repaired as $hook => $event ) {
+		$assert( wp_next_scheduled( $hook ) === $event->timestamp, 'repeated repair changed an existing timestamp' );
+	}
+	wp_clear_scheduled_hook( PluginConfiguration::CLEANUP_HOOK );
+	$assert( str_contains( $repair(), 'schedules_restored' ), 'single missing schedule was not restored' );
+	$assert( wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK ) === $repaired[ PluginConfiguration::RECONCILIATION_HOOK ]->timestamp, 'single schedule repair changed another task' );
+	$overdue_at = time() - ( 2 * DAY_IN_SECONDS );
+	wp_clear_scheduled_hook( PluginConfiguration::RECONCILIATION_HOOK );
+	wp_schedule_event( $overdue_at, 'hourly', PluginConfiguration::RECONCILIATION_HOOK );
+	$assert( str_contains( $repair(), 'schedules_restored' ), 'repair rejected an existing overdue task' );
+	$assert( wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK ) === $overdue_at, 'repair hid an overdue task by resetting its timestamp' );
+	$save_section = static function ( string $section, string $nonce_section ) use ( $assert ): string {
+		$action               = 'botsubscription_checkout_save_settings';
+		$_POST                = array(
+			'settings_section'       => $section,
+			'attempt_retention_days' => 19,
+			'project_id'             => wp_generate_uuid4(),
+		);
+		$_REQUEST['_wpnonce'] = wp_create_nonce( $action . '_' . $nonce_section );
+		try {
+			do_action( 'admin_post_' . $action );
+		} catch ( RuntimeException $exception ) {
+			return $exception->getMessage();
+		}
+		$assert( false, 'settings save did not redirect or deny access' );
+		return '';
+	};
+	$options      = new OptionRepository();
+	$assert( 'repair_denied' === $save_section( 'data', 'checkout' ) && $settings === $options->all(), 'a checkout nonce allowed a data settings change' );
+	$assert( AdminPage::url( 'data', 'saved' ) === $save_section( 'data', 'data' ), 'data settings did not return to the correct page' );
+	$after_data = $options->all();
+	$assert( 19 === $after_data['attempt_retention_days'] && $after_data['hide_coupon_field'] && $settings['project_id'] === $after_data['project_id'], 'data settings affected the checkout or connection' );
+	$assert( AdminPage::url( 'checkout', 'saved' ) === $save_section( 'checkout', 'checkout' ), 'checkout settings did not return to the correct page' );
+	$after_checkout = $options->all();
+	$assert( ! $after_checkout['hide_coupon_field'] && 19 === $after_checkout['attempt_retention_days'] && $settings['api_key'] === $after_checkout['api_key'], 'checkout settings affected data or credentials' );
+	$options->save( $settings );
+	$_POST = array();
+	remove_filter( 'wp_redirect', $repair_redirect, -100 );
+	remove_filter( 'wp_die_handler', $repair_die );
+	remove_filter( 'pre_http_request', $repair_http, -100 );
+	unset( $_REQUEST['_wpnonce'] );
+	foreach ( $schedules as $hook => $event ) {
+		wp_clear_scheduled_hook( $hook );
+	}
+	foreach ( $schedules as $hook => $event ) {
+		$assert( false === wp_next_scheduled( $hook ), 'rendering readiness must not mutate the schedule' );
+		wp_schedule_event( time() - ( 2 * DAY_IN_SECONDS ), $event->schedule, $hook, $event->args );
+	}
+	$overdue_markup = $render_admin();
+	$assert( 2 === substr_count( $overdue_markup, 'Error: task is overdue' ), 'overdue schedules must be visible in readiness details' );
+	foreach ( $schedules as $hook => $event ) {
+		wp_clear_scheduled_hook( $hook );
+		wp_schedule_event( $event->timestamp, $event->schedule, $hook, $event->args );
+	}
+	fwrite( STDOUT, "Verified credentials and locked-key interface confirmed.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_auto_webhook_failure' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( $project_id === $settings['project_id'], 'automatic webhook failure discarded the verified project' );
+	$assert( $api_key === $protector->decrypt( (string) $settings['api_key'] ), 'automatic webhook failure discarded the verified API key' );
+	$assert( '' === $settings['webhook_id'], 'failed automatic webhook registration stored an identifier' );
+	$assert( '' === $settings['webhook_secret'], 'failed automatic webhook registration stored a secret' );
+	$assert( true === (bool) $settings['webhook_auto_repair'], 'failed automatic webhook registration disabled self-healing' );
+	$assert( '' !== (string) $settings['last_webhook_registration_at'], 'failed automatic webhook registration did not retain its attempt time' );
+	$assert( 'UPSTREAM_UNAVAILABLE' === (string) $settings['last_webhook_registration_code'], 'failed automatic webhook registration did not retain its safe error code' );
+	$assert( 503 === (int) $settings['last_webhook_registration_http_status'], 'failed automatic webhook registration did not retain its HTTP status' );
+	$assert( '' !== (string) $settings['last_webhook_registration_request_id'], 'failed automatic webhook registration did not retain its request ID' );
+	$assert( false !== wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ), 'failed automatic webhook registration did not schedule bounded repair' );
+	$_GET['botsubscription_status'] = 'connection_saved_webhook_failed';
+	$markup                         = $render_admin();
+	$assert( str_contains( $markup, 'webhook registration failed' ), 'automatic webhook failure guidance is missing' );
+	$assert( str_contains( $markup, 'Retry webhook registration now' ), 'automatic webhook failure has no immediate retry action' );
+	$assert( str_contains( $markup, 'Critical readiness problem' ), 'missing webhook is not presented as a critical readiness problem' );
+	$assert( strpos( $markup, 'Critical readiness problem' ) < strpos( $markup, 'bs-admin-card' ), 'critical webhook notice must precede module navigation and settings' );
+	$assert( 1 === substr_count( $markup, 'Critical readiness problem' ), 'critical webhook notice must not be duplicated in its section' );
+	$assert( str_contains( $markup, AdminPage::url( 'health' ) ), 'critical notices must link to recovery details' );
+
+	$settings['last_webhook_registration_at'] = gmdate( 'c', time() - PluginConfiguration::WEBHOOK_REPAIR_INTERVAL - 1 );
+	( new OptionRepository() )->save( $settings );
+	add_filter( 'pre_http_request', $http_filter, 10, 3 );
+	do_action( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
+	remove_filter( 'pre_http_request', $http_filter, 10 );
+	$repaired = ( new OptionRepository() )->all();
+	$assert( $webhook_id === $repaired['webhook_id'], 'automatic webhook repair did not save the recovered webhook' );
+	$assert( 'OK' === $repaired['last_webhook_registration_code'], 'automatic webhook repair did not record success' );
+	$assert( false === wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ), 'successful webhook repair left a stale retry scheduled' );
+	unset( $_GET['botsubscription_status'] );
+	$notice_post = array(
+		'post_type'   => 'page',
+		'post_title'  => 'Checkout notice test',
+		'post_status' => 'publish',
+	);
+	$notice_page = wp_insert_post( $notice_post );
+
+	$notice_settings                     = $repaired;
+	$notice_settings['checkout_page_id'] = $notice_page;
+	( new OptionRepository() )->save( $notice_settings );
+	$warning_markup = $render_admin() . $render_admin( 'checkout' ) . $render_admin( 'pages' );
+	$assert( str_contains( $warning_markup, 'Publish missing account pages' ), 'published checkout offers account page provisioning' );
+	$assert( 7 === substr_count( $warning_markup, 'account_pages[' ), 'each account section has its own page selector' );
+	$assert( str_contains( $warning_markup, 'Local testing mode' ), 'published local checkout must show local customer-login mode' );
+	$assert( str_contains( $warning_markup, 'exact host and port' ), 'published local checkout must explain the upstream return-host requirement' );
+	$assert( ! str_contains( $warning_markup, 'id="botsubscription-critical-heading"' ), 'ordinary login uncertainty must not produce a critical summary' );
+	$assert( strpos( $warning_markup, 'Customer login readiness' ) > strpos( $warning_markup, 'id="botsubscription-readiness"' ), 'ordinary login detail follows the readiness summary' );
+	$assert( strpos( $warning_markup, 'Customer login readiness' ) > strpos( $warning_markup, 'bs-admin-technical' ), 'ordinary login detail stays inside technical details' );
+	wp_update_post(
+		array(
+			'ID'          => $notice_page,
+			'post_status' => 'draft',
+		)
+	);
+	$blocked_markup = $render_admin( 'checkout' );
+	$assert( str_contains( $blocked_markup, 'id="botsubscription-critical-heading"' ), 'blocked customer login must have a critical summary' );
+	$assert( strpos( $blocked_markup, 'id="botsubscription-critical-heading"' ) < strpos( $blocked_markup, 'bs-admin-card' ), 'blocked customer login must be highlighted before settings' );
+	$assert( 1 === substr_count( $blocked_markup, 'notice-error' ), 'blocked login must not repeat a critical notice lower on the page' );
+	$assert( ! str_contains( $blocked_markup, 'Publish missing account pages' ), 'account provisioning requires a published checkout' );
+	$assert( ! str_contains( $blocked_markup, 'Customer login return URL:' ), 'draft checkout page must not advertise a usable login return URL' );
+	$assert( str_contains( $blocked_markup, 'Edit page content' ), 'draft checkout page must retain its edit link' );
+	$notice_settings['last_health_check_code'] = 'UPSTREAM_UNAVAILABLE';
+	$notice_settings['webhook_id']             = 'invalid-webhook-id';
+	( new OptionRepository() )->save( $notice_settings );
+	$invalid_webhook_markup = $render_admin( 'checkout' );
+	$assert( str_contains( $invalid_webhook_markup, 'Error: saved webhook identifier is invalid' ), 'invalid saved webhook must be reported' );
+	$assert( strpos( $invalid_webhook_markup, 'Error: saved webhook identifier is invalid' ) < strpos( $invalid_webhook_markup, 'bs-admin-card' ), 'invalid saved webhook must be highlighted even after a failed connection check' );
+	( new OptionRepository() )->save( $repaired );
+	wp_delete_post( $notice_page, true );
+	fwrite( STDOUT, "Automatic webhook failure preserved the connection, surfaced a critical error, and self-healed.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_credentials_locked' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( $project_id === $settings['project_id'], 'locked save changed the project' );
+	$assert( $api_key === $protector->decrypt( (string) $settings['api_key'] ), 'locked save changed the API key' );
+	$assert( 'OK' === $settings['last_health_check_code'], 'locked save changed connection diagnostics' );
+	$assert( 'stored' === $settings['last_health_check_target'], 'locked save changed the diagnostic target' );
+	$_GET['botsubscription_status'] = 'credentials_locked';
+	$markup                         = $render_admin();
+	$assert( str_contains( $markup, 'saved project and API key are locked' ), 'locked credential guidance is missing' );
+	$assert( ! str_contains( $markup, $invalid_api_key ), 'attempted replacement appears in administrator output' );
+	fwrite( STDOUT, "Locked credentials rejected an attempted replacement.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_forbidden' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( $api_key === $protector->decrypt( (string) $settings['api_key'] ), 'stored connection check changed the API key' );
+	$assert( 'FORBIDDEN' === $settings['last_health_check_code'], 'permission failure code was not persisted' );
+	$assert( 'merchant_accounts' === $settings['last_health_check_stage'], 'permission failure stage was not persisted' );
+	$assert( 403 === (int) $settings['last_health_check_http_status'], 'permission failure HTTP status was not persisted' );
+	$assert( $forbidden_request_id === $settings['last_health_check_request_id'], 'permission failure request ID was not persisted' );
+	$assert( 'stored' === $settings['last_health_check_target'], 'saved connection check target was not persisted' );
+	$markup = $render_admin();
+	$assert( str_contains( $markup, 'does not have permission to read merchant accounts' ), 'permission failure guidance is not actionable' );
+	$assert( str_contains( $markup, $forbidden_request_id ), 'permission failure request ID is not visible' );
+	fwrite( STDOUT, "Stored connection failure diagnostics verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_timeout' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( 'UPSTREAM_TIMEOUT' === $settings['last_health_check_code'], 'transport timeout was not categorized safely' );
+	$assert( 'plans' === $settings['last_health_check_stage'], 'transport timeout stage was not persisted' );
+	$assert( 0 === (int) $settings['last_health_check_http_status'], 'transport timeout invented an HTTP status' );
+	$assert( 1 === preg_match( '/^[0-9a-f-]{36}$/', (string) $settings['last_health_check_request_id'] ), 'transport timeout request ID is unavailable' );
+	$markup = $render_admin();
+	$assert( str_contains( $markup, 'connection to BotSubscription timed out' ), 'transport timeout guidance is not actionable' );
+	fwrite( STDOUT, "Transport failure diagnostics verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_report_failed' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( 'RATE_LIMITED' === $settings['last_support_report_code'], 'support report failure code was not persisted' );
+	$assert( 429 === (int) $settings['last_support_report_http_status'], 'support report failure status was not persisted' );
+	$assert( $report_failure_id === $settings['last_support_report_request_id'], 'support report failure request ID was not persisted' );
+	$assert( '' === $settings['last_support_report_id'], 'failed support report stored a report ID' );
+	fwrite( STDOUT, "Support report failure diagnostics verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_report_not_submitted' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( '' === $settings['last_support_report_at'], 'unconfirmed support report was attempted' );
+	$assert( '' === $settings['last_support_report_code'], 'unconfirmed support report stored a result' );
+	fwrite( STDOUT, "Support report consent enforcement verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_minimal_report_response' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( 'OK' === $settings['last_support_report_code'], 'minimal support report response was not accepted' );
+	$assert( 201 === (int) $settings['last_support_report_http_status'], 'minimal support report response lost its HTTP status' );
+	$assert( $report_malformed_id === $settings['last_support_report_request_id'], 'minimal support report response lost its request ID' );
+	$assert( $report_id === $settings['last_support_report_id'], 'minimal support report response lost its report ID' );
+	fwrite( STDOUT, "Minimal HTTP 201 support report response verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_report_submitted' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( 'OK' === $settings['last_support_report_code'], 'successful support report result was not persisted' );
+	$assert( 201 === (int) $settings['last_support_report_http_status'], 'successful support report status was not persisted' );
+	$assert( $report_request_id === $settings['last_support_report_request_id'], 'support report request ID was not persisted' );
+	$assert( $report_id === $settings['last_support_report_id'], 'support report ID was not persisted' );
+	$markup = $render_admin( 'support' );
+	$assert( str_contains( $markup, $report_id ), 'support report ID is not visible to the administrator' );
+	$assert( str_contains( $markup, $report_request_id ), 'support report request ID is not visible to the administrator' );
+	fwrite( STDOUT, "Direct redacted support report submission verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_registered' === $operation ) {
+	global $wpdb;
+
+	$settings = ( new OptionRepository() )->all();
+	$page_id  = (int) $settings['checkout_page_id'];
+	$assert( $project_id === $settings['project_id'], 'project changed while its webhook was registered' );
+	$assert( 'OK' === $settings['last_health_check_code'], 'readiness check result was not persisted' );
+	$assert( $webhook_id === $settings['webhook_id'], 'webhook identifier was not persisted' );
+	$assert( $secret === $protector->decrypt( (string) $settings['webhook_secret'] ), 'webhook secret was not protected correctly' );
+	$assert( $page_id > 0 && 'page' === get_post_type( $page_id ), 'checkout page was not created' );
+	$assert( 'draft' === get_post_status( $page_id ), 'created checkout page is not a draft' );
+	$assert( str_contains( (string) get_post_field( 'post_content', $page_id ), 'wp:botsubscription/checkout' ), 'created page does not contain the checkout block' );
+	$markup = $render_admin();
+	$assert( str_contains( $render_admin( 'checkout' ), 'id="botsubscription-design"' ), 'checkout screen provides the design editor' );
+	$assert( ! str_contains( $markup, 'Local testing mode' ), 'draft checkout must not advertise usable local login' );
+	$assert( str_contains( $markup, 'No published checkout page selected' ), 'draft checkout must explain the publication requirement' );
+
+	$redactor    = new Redactor();
+	$traces      = new ApiTraceRecorder( $redactor );
+	$diagnostics = new Diagnostics(
+		new OptionRepository(),
+		$protector,
+		new AttemptRepository(),
+		new WebhookEventRepository(),
+		$traces
+	);
+	$report      = $redactor->redact( $diagnostics->snapshot() );
+	$json        = wp_json_encode( $report, JSON_UNESCAPED_SLASHES );
+	$assert( is_string( $json ), 'support report is not serializable' );
+	$assert( 5 === (int) $report['report_version'], 'support report version was not updated' );
+	$assert( array_key_exists( 'blocked', $report['login_readiness'] ?? array() ), 'support report omits login readiness' );
+	$assert( ! array_key_exists( 'message', $report['login_readiness'] ), 'support report should use stable login codes rather than translated messages' );
+	$assert( ! str_contains( $json, $api_key ), 'support report contains the API key' );
+	$assert( ! str_contains( $json, $secret ), 'support report contains the webhook secret' );
+	$assert( str_contains( $json, ApiConfiguration::base_url() . '/v2/projects/' . $project_id . '/plans' ), 'support report omits the exact API request URL' );
+	$assert( str_contains( $json, 'http_status' ), 'support report omits HTTP response status' );
+	$assert( str_contains( $json, 'body_sha256' ), 'support report omits the response body hash' );
+	$assert( str_contains( $json, 'NOT_FOUND' ), 'support report omits the unrestricted-key capability probe outcome' );
+	$assert( str_contains( $json, '[redacted]' ), 'support report does not show deterministic header/body redaction' );
+	$trace_autoload = $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT autoload FROM {$wpdb->options} WHERE option_name = %s",
+			PluginConfiguration::API_DIAGNOSTICS_OPTION
+		)
+	);
+	$assert( in_array( $trace_autoload, array( 'no', 'off' ), true ), 'API diagnostics option is autoloaded' );
+	$assert( true === ( $report['storage']['attempts_table'] ?? false ), 'support report cannot confirm attempt storage' );
+	$assert( true === ( $report['storage']['events_table'] ?? false ), 'support report cannot confirm event storage' );
+	$assert( true === ( $report['storage']['auth_sessions_table'] ?? false ), 'support report cannot confirm customer-session storage' );
+	fwrite( STDOUT, "Admin connection and diagnostics verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_removed' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( '' === $settings['webhook_id'], 'webhook identifier remains after removal' );
+	$assert( '' === $settings['webhook_secret'], 'webhook secret remains after removal' );
+	$assert( false === (bool) $settings['webhook_auto_repair'], 'manual webhook removal did not pause automatic repair' );
+	$assert( 'DISABLED_BY_ADMINISTRATOR' === $settings['last_webhook_registration_code'], 'manual webhook removal did not retain its safe status' );
+	$assert( false === wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ), 'manual webhook removal left a repair scheduled' );
+	$markup = $render_admin();
+	$assert( str_contains( $markup, 'Retry webhook registration' ), 'webhook retry action is missing after removal' );
+	$assert( str_contains( $markup, 'Automatic repair paused' ), 'manual webhook removal does not explain the paused repair state' );
+	fwrite( STDOUT, "Admin webhook removal verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_credential_removal_blocked' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$assert( $project_id === $settings['project_id'], 'blocked credential removal changed the project' );
+	$assert( $api_key === $protector->decrypt( (string) $settings['api_key'] ), 'blocked credential removal deleted the API key' );
+	fwrite( STDOUT, "Credential removal safeguards verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_credentials_removed' === $operation ) {
+	global $wpdb;
+
+	$settings = ( new OptionRepository() )->all();
+	$assert( '' === $settings['project_id'], 'project ID remains after credential removal' );
+	$assert( '' === $settings['api_key'], 'API key remains after credential removal' );
+	$assert( '' === $settings['webhook_id'], 'webhook ID remains after credential removal' );
+	$assert( '' === $settings['webhook_secret'], 'webhook secret remains after credential removal' );
+	$assert( '' === $settings['last_health_check_code'], 'connection diagnostics remain after credential removal' );
+	$assert( false === get_option( PluginConfiguration::API_DIAGNOSTICS_OPTION, false ), 'API traces remain after credential removal' );
+	$assert( 0 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $wpdb->prefix . 'botsubscription_checkout_customer_sessions' ) ), 'customer sessions remain after credential removal' );
+	$assert( (int) $settings['checkout_page_id'] > 0, 'credential removal deleted the checkout page selection' );
+	$markup = $render_admin( 'connection' ) . $render_admin( 'support' );
+	$assert( str_contains( $markup, 'Not configured' ), 'removed credential state is not visible' );
+	$assert( 1 === preg_match( '/id="botsubscription-project-id"[^>]*name="project_id"[^>]*required/', $markup ), 'project ID input was not unlocked after removal' );
+	$assert( 1 === preg_match( '/id="botsubscription-api-key"[^>]*name="api_key"[^>]*required/', $markup ), 'API key input was not unlocked after removal' );
+	$assert( ! str_contains( $markup, 'Report diagnostics to BotSubscription' ), 'report submission remains available without credentials' );
+	fwrite( STDOUT, "Confirmed credential removal and trace cleanup verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_reconcile_scheduled' === $operation ) {
+	$timestamp = wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK );
+	$assert( false !== $timestamp && $timestamp <= time() + 10, 'manual reconciliation was not scheduled promptly' );
+	fwrite( STDOUT, "Manual reconciliation scheduling verified.\n" );
+	exit( 0 );
+}
+
+if ( 'verify_design_prepared' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$page_id  = (int) $settings['checkout_page_id'];
+	$content  = (string) get_post_field( 'post_content', $page_id );
+
+	$assert( str_contains( $content, 'Selected checkout page content.' ), 'checkout design preparation replaced existing page content' );
+	$assert( has_block( 'botsubscription/checkout', $content ), 'checkout design preparation did not add the editable block' );
+	$assert( 1 === substr_count( $content, '<!-- wp:botsubscription/checkout' ), 'checkout design preparation added more than one block' );
+	fwrite( STDOUT, "Editable checkout design block prepared without replacing page content.\n" );
+	exit( 0 );
+}
+
+wp_set_current_user( 1 );
+add_filter( 'pre_http_request', $http_filter, 10, 3 );
+remove_all_filters( 'wp_redirect' );
+
+if ( in_array( $operation, array( 'verify_login_discovery_invalid', 'verify_login_discovery_unavailable' ), true ) ) {
+	$options   = new OptionRepository();
+	$logger    = new Logger( $options, new Redactor() );
+	$client    = new Client( $options, $protector, $logger, new ApiTraceRecorder( new Redactor() ) );
+	$validator = new ConnectionValidator( $client, new StorefrontService( $client ) );
+	$result    = $validator->validate( $project_id, $api_key );
+	$assert( ! $result->successful(), 'unavailable customer login must fail readiness' );
+	$assert( 'customer_login' === $result->option_fields()['last_health_check_stage'], 'login discovery failure must have its own stage' );
+	$expected = 'verify_login_discovery_invalid' === $operation ? 'INVALID_SESSION_RESPONSE' : 'UPSTREAM_ERROR';
+	$assert( $expected === $result->error_code(), 'login readiness must distinguish invalid data from backend unavailability' );
+	fwrite( STDOUT, "Customer login discovery failure is actionable.\n" );
+	exit( 0 );
+}
+
+$actions = array(
+	'create_page'                     => ConnectionController::CREATE_PAGE_ACTION,
+	'prepare_design'                  => ConnectionController::PREPARE_DESIGN_ACTION,
+	'check'                           => ConnectionController::CHECK_ACTION,
+	'check_forbidden'                 => ConnectionController::CHECK_ACTION,
+	'check_timeout'                   => ConnectionController::CHECK_ACTION,
+	'register_webhook'                => ConnectionController::REGISTER_WEBHOOK_ACTION,
+	'test_webhook'                    => ConnectionController::TEST_WEBHOOK_ACTION,
+	'unregister_webhook'              => ConnectionController::UNREGISTER_WEBHOOK_ACTION,
+	'reconcile'                       => ConnectionController::RECONCILE_ACTION,
+	'change_project'                  => 'botsubscription_checkout_save_settings',
+	'save_invalid'                    => 'botsubscription_checkout_save_settings',
+	'save_scoped'                     => 'botsubscription_checkout_save_settings',
+	'save_connection'                 => 'botsubscription_checkout_save_settings',
+	'save_local_connection'           => 'botsubscription_checkout_save_settings',
+	'save_connection_webhook_failed'  => 'botsubscription_checkout_save_settings',
+	'attempt_replace'                 => 'botsubscription_checkout_save_settings',
+	'submit_report_unconfirmed'       => SupportController::SUBMIT_ACTION,
+	'submit_report_failed'            => SupportController::SUBMIT_ACTION,
+	'submit_report_minimal'           => SupportController::SUBMIT_ACTION,
+	'submit_report'                   => SupportController::SUBMIT_ACTION,
+	'remove_credentials_with_webhook' => ConnectionController::REMOVE_CREDENTIALS_ACTION,
+	'remove_credentials_unconfirmed'  => ConnectionController::REMOVE_CREDENTIALS_ACTION,
+	'remove_credentials'              => ConnectionController::REMOVE_CREDENTIALS_ACTION,
+);
+
+if ( ! isset( $actions[ $operation ] ) ) {
+	$fail( 'unknown admin flow operation' );
+}
+
+$action               = $actions[ $operation ];
+$_REQUEST['_wpnonce'] = wp_create_nonce( $action );
+$_POST['_wpnonce']    = $_REQUEST['_wpnonce'];
+
+if ( 'change_project' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$_POST    = array(
+		'_wpnonce'               => $_REQUEST['_wpnonce'],
+		'project_id'             => '40000000-0000-4000-8000-000000000099',
+		'checkout_page_id'       => (string) $settings['checkout_page_id'],
+		'attempt_retention_days' => '7',
+		'webhook_retention_days' => '14',
+	);
+}
+
+if ( in_array( $operation, array( 'save_invalid', 'save_scoped', 'save_connection', 'save_local_connection', 'save_connection_webhook_failed' ), true ) ) {
+	$_POST = array(
+		'_wpnonce'               => $_REQUEST['_wpnonce'],
+		'project_id'             => $project_id,
+		'api_key'                => 'save_invalid' === $operation ? $invalid_api_key : $api_key,
+		'checkout_page_id'       => '0',
+		'attempt_retention_days' => '7',
+		'webhook_retention_days' => '14',
+		'debug_enabled'          => '1',
+		'hide_coupon_field'      => '1',
+	);
+}
+
+if ( 'attempt_replace' === $operation ) {
+	$settings = ( new OptionRepository() )->all();
+	$_POST    = array(
+		'_wpnonce'               => $_REQUEST['_wpnonce'],
+		'project_id'             => $project_id,
+		'api_key'                => $invalid_api_key,
+		'checkout_page_id'       => (string) $settings['checkout_page_id'],
+		'attempt_retention_days' => '7',
+		'webhook_retention_days' => '14',
+	);
+}
+
+if ( in_array( $operation, array( 'submit_report_failed', 'submit_report_minimal', 'submit_report' ), true ) ) {
+	$_POST['confirm_support_report'] = '1';
+}
+
+if ( in_array( $operation, array( 'remove_credentials_with_webhook', 'remove_credentials' ), true ) ) {
+	$_POST['confirm_remove_credentials'] = '1';
+}
+
+do_action( 'admin_post_' . $action );
+$fail( 'admin action did not terminate after redirect' );

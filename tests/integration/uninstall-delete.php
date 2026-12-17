@@ -1,0 +1,61 @@
+<?php
+
+if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
+	exit( 1 );
+}
+
+global $wpdb;
+
+$settings                        = get_option( 'botsubscription_checkout_settings', array() );
+$settings['delete_on_uninstall'] = true;
+update_option( 'botsubscription_checkout_settings', $settings, false );
+update_option( 'botsubscription_checkout_api_diagnostics', array( array( 'synthetic' => true ) ), false );
+set_transient( 'botsubscription_checkout_storefront', array( 'synthetic' => true ), HOUR_IN_SECONDS );
+set_transient( 'botsubscription_checkout_storefront_synthetic', array( 'synthetic' => true ), HOUR_IN_SECONDS );
+set_transient( 'botsubscription_checkout_rate_synthetic', array( 'count' => 1 ), HOUR_IN_SECONDS );
+set_transient( 'botsubscription_checkout_login_rejection', array( 'synthetic' => true ), 120 );
+
+define( 'WP_UNINSTALL_PLUGIN', 'botsubscription-checkout/botsubscription-checkout.php' );
+require WP_PLUGIN_DIR . '/botsubscription-checkout/uninstall.php';
+
+$attempts_table          = $wpdb->prefix . 'botsubscription_checkout_attempts';
+$events_table            = $wpdb->prefix . 'botsubscription_checkout_events';
+$customer_sessions_table = $wpdb->prefix . 'botsubscription_checkout_customer_sessions';
+$role                    = get_role( 'administrator' );
+$rate_pattern            = $wpdb->esc_like( '_transient_botsubscription_checkout_rate_' ) . '%';
+$rate_timeout_pattern    = $wpdb->esc_like( '_transient_timeout_botsubscription_checkout_rate_' ) . '%';
+$storefront_pattern      = $wpdb->esc_like( '_transient_botsubscription_checkout_storefront' ) . '%';
+$storefront_timeouts     = $wpdb->esc_like( '_transient_timeout_botsubscription_checkout_storefront' ) . '%';
+$transient_rows          = (int) $wpdb->get_var(
+	$wpdb->prepare(
+		'SELECT COUNT(*) FROM %i WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s',
+		$wpdb->options,
+		$rate_pattern,
+		$rate_timeout_pattern,
+		$storefront_pattern,
+		$storefront_timeouts
+	)
+);
+
+$clean = false === get_option( 'botsubscription_checkout_settings', false )
+	&& false === get_option( 'botsubscription_checkout_api_diagnostics', false )
+	&& false === get_option( 'botsubscription_checkout_schema_version', false )
+	&& 0 === $transient_rows
+	&& false === get_transient( 'botsubscription_checkout_login_rejection' )
+	&& false === get_option( '_transient_timeout_botsubscription_checkout_login_rejection', false )
+	&& null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $attempts_table ) ) )
+	&& null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $events_table ) ) )
+	&& null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $customer_sessions_table ) ) )
+	&& false === wp_next_scheduled( 'botsubscription_checkout_cleanup' )
+	&& false === wp_next_scheduled( 'botsubscription_checkout_reconcile' )
+	&& false === wp_next_scheduled( 'botsubscription_checkout_repair_webhook' )
+	&& false === wp_next_scheduled( 'botsubscription_checkout_process_webhook' )
+	&& false === wp_next_scheduled( 'botsubscription_checkout_expire_request_payload' )
+	&& ( null === $role || ! $role->has_cap( 'manage_botsubscription_checkout' ) );
+
+if ( ! $clean ) {
+	fwrite( STDERR, 'Opt-in uninstall did not remove all plugin data.' . PHP_EOL );
+	exit( 1 );
+}
+
+fwrite( STDOUT, "Opt-in uninstall removed plugin data and capability.\n" );

@@ -1,0 +1,11 @@
+{
+  "id": "20000000-0000-4000-8000-000000000001",
+  "event": "webhook.test",
+  "created_at": "2030-01-01T12:00:00.000Z",
+  "schema_version": "v1",
+  "data": {
+    "test": true,
+    "note": "Synthetic webhook readiness test",
+    "webhook_id": "20000000-0000-4000-8000-000000000002"
+  }
+}

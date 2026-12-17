@@ -1,0 +1,143 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const { isSourceFile, sourceFiles } = require('../../scripts/export-source.js');
+
+const root = path.resolve(__dirname, '../..');
+const ignoredDirectories = new Set(['.git', 'build', 'node_modules', 'vendor']);
+
+function filesBelow(directory) {
+	const files = [];
+
+	for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+		if (entry.isDirectory() && ignoredDirectories.has(entry.name)) {
+			continue;
+		}
+
+		const absolute = path.join(directory, entry.name);
+		files.push(...(entry.isDirectory() ? filesBelow(absolute) : [absolute]));
+	}
+
+	return files;
+}
+
+// Inside a checkout, check exactly what would be committed; elsewhere, everything outside dependency and build output.
+function repositoryFiles() {
+	return fs.existsSync(path.join(root, '.git'))
+		? sourceFiles().map(file => path.join(root, file))
+		: filesBelow(root);
+}
+
+test('source export includes the current publishable files and rejects unexpected paths', () => {
+	for (const file of ['.gitignore', 'LICENSE', 'SECURITY.md', 'assets/css/pass.svg', 'includes/Admin/views/data.php', 'tests/fixtures/contracts/confirmed/manifest.json']) {
+		assert.ok(isSourceFile(file), file);
+	}
+	for (const file of ['.env', 'wp-config.php', 'other/notes.md', 'tests/.tmp-123/bootstrap.json', 'docs/../notes.md', 'tests/botsubscription-checkout-support.json', 'build/archive.zip']) {
+		assert.equal(isSourceFile(file), false, file);
+	}
+	if (!fs.existsSync(path.join(root, '.git'))) {
+		return;
+	}
+	const listed = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' });
+	const current = listed.split('\0').filter(file => file && fs.existsSync(path.join(root, file)));
+	assert.deepEqual(sourceFiles(), current.sort());
+});
+
+test('the integration site mounts only a disposable runtime or archive on loopback', () => {
+	const script = fs.readFileSync(path.join(root, 'tests/integration/run-wordpress.sh'), 'utf8');
+	assert.ok(script.includes('-p "127.0.0.1:${port}:80"'));
+	assert.ok(script.includes('${tmp_dir}/plugin:/var/www/html/wp-content/plugins/botsubscription-checkout:ro'));
+	assert.ok(script.includes('${tmp_dir}/plugin.zip:/release/plugin.zip:ro'));
+	assert.doesNotMatch(script, /\$\{root_dir\}:|\$\{release_dir\}:|--admin_password=synthetic/);
+});
+
+test('local Markdown links resolve inside the repository', () => {
+	for (const file of repositoryFiles().filter((candidate) => candidate.endsWith('.md'))) {
+		const source = fs.readFileSync(file, 'utf8');
+		const links = Array.from(source.matchAll(/\[[^\]]*\]\(([^)]+)\)/g), (match) => match[1]);
+
+		for (const link of links) {
+			if (/^(?:https?:|mailto:|#)/i.test(link)) {
+				continue;
+			}
+
+			const target = decodeURIComponent(link.split('#')[0]);
+			assert.ok(fs.existsSync(path.resolve(path.dirname(file), target)), `${path.relative(root, file)} -> ${link}`);
+		}
+	}
+});
+
+test('release packaging excludes development-only paths', () => {
+	const script = fs.readFileSync(path.join(root, 'scripts/build-release.sh'), 'utf8');
+	const productionPaths = script.match(/^for path in (.+); do$/m)?.[1].split(/\s+/);
+	const productionDocuments = script.match(/^for document in (.+); do$/m)?.[1].split(/\s+/);
+	assert.deepEqual(productionPaths, ['assets', 'blocks', 'includes', 'templates', 'botsubscription-checkout.php', 'uninstall.php', 'readme.txt', 'CHANGELOG.md']);
+	assert.deepEqual(productionDocuments, ['setup.md', 'operations.md', 'troubleshooting.md', 'privacy.md', 'customization.md']);
+	const archivePattern = script.match(/^if unzip -Z1 "\$\{archive\}" \| rg -qi '([^']+)'; then$/m)?.[1];
+	assert.ok(archivePattern, 'archive exclusion must inspect the ZIP listing case-insensitively');
+	assert.equal(archivePattern.split('|composer')[0], '(^|/)(tests|vendor|node_modules|scripts|build)(/|$)');
+	const forbidden = new RegExp(archivePattern, 'i');
+	for (const name of ['plugin/tests/run.php', 'plugin/scripts/build-release.sh', 'plugin/docs/api-contract.md']) {
+		assert.ok(forbidden.test(name), name);
+	}
+	assert.equal(forbidden.test('plugin/includes/BuildInfo.php'), false);
+});
+
+test('plugin text excludes em dashes and local home directories', () => {
+	const prohibited = [
+		new RegExp(String.fromCodePoint(0x2014) + '|&(?:mdash|#8212|#x2014);', 'i'),
+		/\/(?:home|Users)\/[A-Za-z0-9._-]+\//,
+		/[A-Z]:\\Users\\/i,
+	];
+	const textExtensions = new Set(['.css', '.dist', '.js', '.json', '.md', '.php', '.sh', '.svg', '.txt', '.xml']);
+
+	for (const file of repositoryFiles()) {
+		if (!textExtensions.has(path.extname(file)) && !['.gitignore', 'composer.lock'].includes(path.basename(file))) {
+			continue;
+		}
+
+		const source = fs.readFileSync(file, 'utf8');
+
+		for (const pattern of prohibited) {
+			assert.doesNotMatch(source, pattern, path.relative(root, file));
+		}
+	}
+});
+
+test('release-facing version declarations remain consistent', () => {
+	const bootstrap = fs.readFileSync(path.join(root, 'botsubscription-checkout.php'), 'utf8');
+	const readme = fs.readFileSync(path.join(root, 'readme.txt'), 'utf8');
+	const packageData = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+	const composerData = JSON.parse(fs.readFileSync(path.join(root, 'composer.json'), 'utf8'));
+	const blockData = JSON.parse(fs.readFileSync(path.join(root, 'blocks/checkout/block.json'), 'utf8'));
+	const headerVersion = bootstrap.match(/^ \* Version: ([^\s]+)$/m)?.[1];
+	const constantVersion = bootstrap.match(/BOTSUBSCRIPTION_CHECKOUT_VERSION', '([^']+)'/)?.[1];
+	const stableTag = readme.match(/^Stable tag: ([^\s]+)$/m)?.[1];
+
+	assert.ok(headerVersion);
+	assert.equal(constantVersion, headerVersion);
+	assert.equal(stableTag, headerVersion);
+	assert.equal(packageData.version, headerVersion);
+	assert.equal(composerData.version, headerVersion);
+	assert.equal(blockData.version, headerVersion);
+});
+
+test('every package declaration names the same license', () => {
+	const license = fs.readFileSync(path.join(root, 'LICENSE'));
+	assert.equal(createHash('sha256').update(license).digest('hex'), 'edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6');
+	const bootstrap = fs.readFileSync(path.join(root, 'botsubscription-checkout.php'), 'utf8');
+	const readme = fs.readFileSync(path.join(root, 'readme.txt'), 'utf8');
+	const gplUri = 'https://www.gnu.org/licenses/gpl-2.0.html';
+
+	assert.match(bootstrap, /^ \* License: GPL-2\.0-or-later$/m);
+	assert.ok(bootstrap.includes(` * License URI: ${gplUri}\n`));
+	assert.match(readme, /^License: GPLv2 or later$/m);
+	assert.ok(readme.includes(`License URI: ${gplUri}\n`));
+	assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'composer.json'), 'utf8')).license, 'GPL-2.0-or-later');
+	assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).license, 'GPL-2.0-or-later');
+});

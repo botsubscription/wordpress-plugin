@@ -1,0 +1,54 @@
+{
+  "ok": true,
+  "request_id": "10000000-0000-4000-8000-000000000002",
+  "method": "GET",
+  "path": "/v2/projects/40000000-0000-4000-8000-000000000001/merchant-accounts?installed=true&active=true",
+  "code": 200,
+  "total": 3,
+  "data": {
+    "nowpayments": {
+      "installed_merchant_accounts": [
+        {
+          "merchant_account_id": "60000000-0000-4000-8000-000000000001",
+          "provider": "nowpayments",
+          "label": "Cryptocurrency",
+          "active": true,
+          "environment": "sandbox",
+          "supported_currencies": [
+            "USD"
+          ]
+        }
+      ]
+    },
+    "paystack": {
+      "installed_merchant_accounts": [
+        {
+          "merchant_account_id": "60000000-0000-4000-8000-000000000002",
+          "provider": "paystack",
+          "label": "Paystack",
+          "active": true,
+          "environment": "live",
+          "supported_currencies": [
+            "NGN",
+            "USD"
+          ]
+        }
+      ]
+    },
+    "fastspring": {
+      "installed_merchant_accounts": [
+        {
+          "merchant_account_id": "60000000-0000-4000-8000-000000000003",
+          "provider": "fastspring",
+          "label": "FastSpring",
+          "active": true,
+          "environment": "live",
+          "supported_currencies": [
+            "USD",
+            "EUR"
+          ]
+        }
+      ]
+    }
+  }
+}

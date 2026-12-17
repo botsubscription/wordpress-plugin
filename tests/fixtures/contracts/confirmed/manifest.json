@@ -1,0 +1,56 @@
+{
+  "fixture_set": "backend-confirmed-synthetic-v1",
+  "captured_from_customer_traffic": false,
+  "security_invariants": [
+    "oauth_init_omits_authorization",
+    "exchange_key_is_single_use_and_never_retried_after_uncertainty",
+    "exchange_forwards_exact_redirect_origin_and_browser_user_agent",
+    "customer_jwt_never_enters_browser_storage_or_public_responses",
+    "payment_creation_requires_customer_jwt",
+    "project_reconciliation_requires_unrestricted_project_key"
+  ],
+  "fixtures": [
+    {
+      "file": "oauth-init-success.json",
+      "operation": "oauth_init",
+      "authentication": "none",
+      "http_status": 200
+    },
+    {
+      "file": "oauth-exchange-success.json",
+      "operation": "oauth_exchange",
+      "authentication": "one_time_exchange_key",
+      "http_status": 200
+    },
+    {
+      "file": "oauth-session-unauthenticated.json",
+      "operation": "oauth_session",
+      "authentication": "none",
+      "http_status": 200
+    },
+    {
+      "file": "oauth-session-rolled.json",
+      "operation": "oauth_session",
+      "authentication": "customer_jwt",
+      "http_status": 200
+    },
+    {
+      "file": "oauth-logout-success.json",
+      "operation": "oauth_logout",
+      "authentication": "customer_jwt",
+      "http_status": 200
+    },
+    {
+      "file": "payment-create-success.json",
+      "operation": "payment_request_create",
+      "authentication": "customer_jwt",
+      "http_status": 200
+    },
+    {
+      "file": "payment-recovery-success.json",
+      "operation": "payment_request_read",
+      "authentication": "unrestricted_project_key",
+      "http_status": 200
+    }
+  ]
+}

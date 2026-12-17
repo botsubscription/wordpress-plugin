@@ -1,0 +1,312 @@
+.botsubscription-checkout-admin {
+	--bs-ink: #0b1626;
+	--bs-muted: #55657a;
+	--bs-brand: #067ef0;
+	--bs-brand-light: #6fdce9;
+	--bs-accent: #0563c7;
+	--bs-accent-dark: #044a96;
+	--bs-line: #dbe3ec;
+	--bs-tint: #e7f2fe;
+	--bs-focus: #067ef0;
+	--bs-control: 2.5rem;
+	--bs-gap: 1.125rem;
+	display: flex;
+	flex-direction: column;
+	gap: var(--bs-gap);
+	margin: 1.25rem 1.25rem 4rem .125rem;
+	color: var(--bs-ink);
+	overflow-wrap: anywhere;
+	font-size: 14px;
+	line-height: 1.5;
+}
+.botsubscription-checkout-admin * { box-sizing: border-box; }
+.botsubscription-checkout-admin :is(p, .description) { color: var(--bs-muted); font-size: 14px; line-height: 1.6; }
+.botsubscription-checkout-admin a { color: var(--bs-accent); text-underline-offset: .18em; }
+
+/* WordPress draws its focus ring on :focus, which also fires on pointer clicks. Only keyboard focus keeps a ring here. */
+.botsubscription-checkout-admin :is(a, button, summary, pre, input, select, textarea, .button):focus:not(:focus-visible) {
+	outline: 0;
+	box-shadow: none;
+}
+.botsubscription-checkout-admin :is(a, button, summary, pre, input, select, textarea, .button):focus-visible {
+	outline: 2px solid var(--bs-focus);
+	outline-offset: 2px;
+	box-shadow: none;
+}
+
+.botsubscription-checkout-admin.wrap .button,
+.botsubscription-checkout-admin.wrap .button:is(:hover, :focus, :active) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: .45rem;
+	min-height: var(--bs-control);
+	max-width: 100%;
+	margin: 0;
+	padding: .3rem .95rem;
+	border: 1px solid var(--bs-button-line);
+	border-radius: .6rem;
+	background: var(--bs-button-fill);
+	color: var(--bs-button-ink);
+	font-size: .86rem;
+	font-weight: 500;
+	line-height: 1.3;
+	text-align: center;
+	text-decoration: none;
+	white-space: normal;
+	vertical-align: middle;
+}
+.botsubscription-checkout-admin.wrap .button { --bs-button-ink: var(--bs-accent); --bs-button-fill: #fff; --bs-button-line: #bccbdc; box-shadow: 0 1px 2px #0b162610; }
+.botsubscription-checkout-admin.wrap .button:hover { --bs-button-ink: var(--bs-accent-dark); --bs-button-fill: var(--bs-tint); --bs-button-line: var(--bs-accent); }
+.botsubscription-checkout-admin.wrap .button-primary { --bs-button-ink: #fff; --bs-button-fill: var(--bs-accent); --bs-button-line: var(--bs-accent); }
+.botsubscription-checkout-admin.wrap .button-primary:hover { --bs-button-ink: #fff; --bs-button-fill: var(--bs-accent-dark); --bs-button-line: var(--bs-accent-dark); }
+.botsubscription-checkout-admin.wrap .button-delete { --bs-button-ink: #9c292d; --bs-button-line: #e4c2c2; }
+.botsubscription-checkout-admin.wrap .button-delete:hover { --bs-button-ink: #7d1f23; --bs-button-fill: #fdf1f0; --bs-button-line: #9c292d; }
+.botsubscription-checkout-admin.wrap .button > .dashicons { flex: none; width: 1rem; height: 1rem; margin: 0; font-size: 1rem; line-height: 1; }
+
+.bs-admin-bar, .bs-admin-brand, .bs-admin-actions, .bs-admin-card-actions {
+	display: flex;
+	align-items: center;
+	gap: .75rem;
+	flex-wrap: wrap;
+}
+.botsubscription-checkout-admin > * { margin-block: 0; }
+.botsubscription-checkout-admin > .wp-header-end { display: none; }
+.bs-admin-bar { justify-content: space-between; }
+.botsubscription-checkout-admin .bs-admin-logo { display: block; border-radius: .35rem; color: var(--bs-ink); line-height: 0; }
+.bs-admin-logo svg { display: block; width: auto; height: 2.25rem; }
+.bs-admin-shortcut > .dashicons:first-child, .bs-admin-stat > .dashicons {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 2.5rem;
+	height: 2.5rem;
+	border-radius: .8rem;
+	background: var(--bs-tint);
+	color: var(--bs-accent);
+	font-size: 20px;
+	line-height: 1;
+}
+.bs-admin-environment, .bs-admin-kicker { text-transform: uppercase; font-weight: 650; letter-spacing: .1em; font-size: .69rem; line-height: 1; }
+.bs-admin-environment { padding: .35rem .55rem; background: #e1e8f0; color: #42546b; border-radius: .4rem; }
+.botsubscription-checkout-admin .bs-admin-title { margin: .25rem 0 0; padding: 0; color: var(--bs-ink); font-size: 1.8rem; font-weight: 680; letter-spacing: -.04em; line-height: 1.2; }
+
+.botsubscription-checkout-admin .bs-admin-hero {
+	position: relative;
+	isolation: isolate;
+	overflow: hidden;
+	border-radius: 1.25rem;
+	background: linear-gradient(110deg, #05080f 30%, #06346f);
+	padding: clamp(1.5rem, 3vw, 2.25rem);
+	color: var(--bs-brand-light);
+}
+.bs-admin-hero::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	background: url("pass.svg") right center / auto 140% no-repeat;
+	-webkit-mask-image: linear-gradient(100deg, transparent 22%, #000 72%);
+	mask-image: linear-gradient(100deg, transparent 22%, #000 72%);
+}
+.bs-admin-hero h2 { color: #fff; font-size: clamp(1.65rem, 3vw, 2.2rem); line-height: 1.15; font-weight: 660; letter-spacing: -.035em; margin: .55rem 0; }
+.botsubscription-checkout-admin .bs-admin-hero p { color: #d3e2f3; margin: 0 0 1.25rem; max-width: 48ch; }
+.bs-admin-hero p span { display: inline-block; font-weight: 600; }
+
+.bs-admin-columns, .bs-admin-stats { display: grid; gap: var(--bs-gap); }
+.bs-admin-columns { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.bs-admin-columns > .bs-admin-card { display: flex; flex-direction: column; }
+.bs-admin-columns > .bs-admin-card > .bs-admin-card-actions { margin-top: auto; }
+.bs-admin-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bs-admin-card, .botsubscription-checkout-disconnect {
+	min-width: 0;
+	border-radius: 1rem;
+	padding: clamp(1.125rem, 2.4vw, 1.75rem);
+	border: 1px solid var(--bs-line);
+	box-shadow: 0 2px 6px #0b162607;
+	background: #fff;
+}
+.bs-admin-card :is(h2, h3) { color: var(--bs-ink); font-size: 1.125rem; letter-spacing: -.025em; margin: 0 0 .75rem; line-height: 1.35; }
+.bs-admin-card h3 { margin-top: 1.75rem; font-size: 1rem; }
+.bs-admin-card :is(p, .description) { margin-block: .75rem; max-width: 84ch; }
+.botsubscription-checkout-admin .bs-admin-card > :first-child { margin-top: 0; }
+.botsubscription-checkout-admin .bs-admin-card > :last-child { margin-bottom: 0; }
+
+.bs-admin-stat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem 1rem; align-items: center; padding-block: 1.1rem; color: var(--bs-muted); }
+.bs-admin-stat > strong { grid-area: 2 / 1; color: var(--bs-ink); font-size: 1.75rem; font-weight: 680; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.bs-admin-stat > .dashicons { grid-area: 1 / 2 / 3 / 3; width: 2.75rem; height: 2.75rem; font-size: 22px; }
+.bs-admin-stat:nth-child(2) > .dashicons { background: #e2f7fa; color: #0b7285; }
+.bs-admin-stat:nth-child(3) > .dashicons { background: #ecebfe; color: #4f46c8; }
+
+.bs-admin-card > .bs-admin-shortcuts { display: grid; margin: 0 -.75rem -.6rem; }
+.botsubscription-checkout-admin .bs-admin-shortcut {
+	position: relative;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	gap: .9rem;
+	align-items: center;
+	padding: .85rem .75rem;
+	border-radius: .75rem;
+	color: var(--bs-muted);
+	font-size: .84rem;
+	line-height: 1.45;
+	text-decoration: none;
+}
+.bs-admin-shortcut + .bs-admin-shortcut::before { content: ""; position: absolute; inset: 0 .75rem auto; border-top: 1px solid var(--bs-line); }
+.bs-admin-shortcut:is(:hover, :focus-visible) { background: #f2f7fd; }
+.bs-admin-shortcut:is(:hover, :focus-visible)::before, .bs-admin-shortcut:is(:hover, :focus-visible) + .bs-admin-shortcut::before { border-color: transparent; }
+.bs-admin-shortcut strong { display: block; color: var(--bs-ink); font-size: .95rem; margin-bottom: .1rem; }
+.bs-admin-shortcut:hover strong { color: var(--bs-accent); }
+.bs-admin-shortcut:hover > .dashicons:first-child { background: var(--bs-accent); color: #fff; }
+.bs-admin-shortcut > .dashicons:last-child { color: #7b8c9b; line-height: 1; }
+
+.bs-admin-status { flex: 1; display: grid; grid-auto-rows: 1fr; margin: -.5rem 0 0; }
+.bs-admin-status > div { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .8rem; }
+.bs-admin-status > div + div { border-top: 1px solid var(--bs-line); }
+.bs-admin-status dt { color: var(--bs-muted); }
+.bs-admin-status dd { display: inline-flex; align-items: center; gap: .45rem; margin: 0; font-weight: 600; text-align: end; }
+.bs-admin-status dd::before { content: ""; flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: #8a99a6; }
+.bs-admin-status dd.is-ok::before { background: #1a9a4b; }
+.bs-admin-status dd.is-attention::before { background: #c9372c; }
+.bs-admin-status dd.is-plain::before { content: none; }
+.bs-admin-status dt > span { display: block; color: #6b7a8d; font-size: .82rem; }
+.botsubscription-checkout-admin .bs-admin-checks { display: block; margin: 1rem 0 0; border-block: 1px solid var(--bs-line); }
+.bs-admin-checks dt { color: var(--bs-ink); font-weight: 600; }
+.bs-admin-checks dt > span { margin-top: .1rem; font-weight: 400; }
+.bs-admin-checks dd { flex: none; }
+
+.botsubscription-checkout-admin .bs-admin-technical > summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	margin: 0;
+	border-radius: .5rem;
+	color: var(--bs-muted);
+	font-size: .84rem;
+	font-weight: 400;
+	list-style: none;
+}
+.bs-admin-technical > summary::-webkit-details-marker { display: none; }
+.bs-admin-technical > summary strong { display: block; color: var(--bs-ink); font-size: 1rem; letter-spacing: -.02em; }
+.bs-admin-technical > summary .dashicons { flex: none; color: #7b8c9b; line-height: 1; }
+.bs-admin-technical[open] > summary { margin-bottom: 1.5rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--bs-line); border-radius: .5rem .5rem 0 0; }
+.bs-admin-technical[open] > summary .dashicons { transform: rotate(180deg); }
+.botsubscription-checkout-admin .bs-admin-technical[open] > summary + * { margin-top: 0; }
+.bs-admin-card-actions { margin-top: 1.25rem; }
+.bs-admin-status + .bs-admin-card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-top: 1.25rem; border-top: 1px solid var(--bs-line); }
+.bs-admin-actions { margin-top: 1.25rem; }
+.bs-admin-actions > p { flex-basis: 100%; margin: 0; }
+.bs-admin-ok { color: #0a7a2f; }
+.bs-admin-bad { color: #b32d2e; }
+
+.bs-admin-card :is(input:not([type="checkbox"], [type="radio"], [type="submit"]), select) {
+	max-width: 100%;
+	min-height: var(--bs-control);
+	margin: 0;
+	padding-inline-start: .75rem;
+	border: 1px solid #bccad4;
+	border-radius: .55rem;
+	color: var(--bs-ink);
+	font-size: 14px;
+	line-height: 1.4;
+}
+.bs-admin-card :is(input, select):focus-visible { border-color: var(--bs-focus); outline-offset: 0; }
+.bs-admin-card select { width: min(100%, 22rem); }
+.bs-admin-card input.regular-text { width: min(100%, 28rem); }
+.bs-admin-card input[type="number"] { width: 5.5rem; margin-inline-end: .35rem; }
+.bs-admin-card input[type="checkbox"] { flex: none; margin: 0; }
+.bs-admin-card :is(input, select):disabled { opacity: 1; background: #f4f7f9; color: var(--bs-muted); }
+.bs-admin-card label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; gap: .55rem; min-height: var(--bs-control); }
+
+.bs-admin-card :is(.form-table, .widefat) { border: 0; box-shadow: none; color: var(--bs-ink); margin-block: 1rem; }
+.bs-admin-card :is(.form-table, .widefat) :is(th, td) { font-size: 14px; line-height: 1.5; vertical-align: top; }
+.bs-admin-card :is(.form-table, .widefat) th { width: 16rem; color: var(--bs-ink); font-weight: 600; text-align: start; }
+.bs-admin-card :is(.form-table, .widefat) tr + tr > * { border-top: 1px solid var(--bs-line); }
+.bs-admin-card .widefat { table-layout: fixed; border-spacing: 0; background: #fff; }
+.bs-admin-card .widefat :is(th, td) { padding: .85rem; }
+.bs-admin-card .widefat.striped tr { background: #fff; }
+.bs-admin-card .widefat.striped th { background: #f6f9fa; }
+.bs-admin-card .widefat tr:first-child > th { border-start-start-radius: .6rem; }
+.bs-admin-card .widefat tr:last-child > th { border-end-start-radius: .6rem; }
+/* A row label shares its center line with the first control beside it. */
+.bs-admin-card .form-table th { padding: calc(1rem + (var(--bs-control) - 1.5em) / 2) 1.5rem 1rem 0; }
+.bs-admin-card .form-table th label { display: block; }
+.bs-admin-card .form-table td { padding: 1rem 0; }
+.bs-admin-card > .form-table:last-child tr:last-child > * { padding-bottom: 0; }
+.bs-admin-card .form-table td > * { margin-block: 0; }
+.bs-admin-card .form-table td > * + * { margin-top: .7rem; }
+.bs-admin-card .form-table td > :is(a, select) + a { margin: 0 0 0 .85rem; line-height: var(--bs-control); }
+.bs-admin-card .form-table .description { font-size: .82rem; }
+.bs-admin-card .form-table td > label + .description { margin-top: .1rem; }
+.bs-admin-card .form-table ul { margin: .5rem 0 0; padding-inline-start: 1.1rem; list-style: disc; }
+.bs-admin-card .form-table + .submit, .bs-admin-card .form-table + .button, .bs-admin-card form > .button { margin-top: .25rem; }
+.bs-admin-card .submit { margin: 0; padding: 1.125rem 0 0; border-top: 1px solid var(--bs-line); }
+.bs-admin-card form > .button + .button { margin-inline-start: .5rem; }
+
+.botsubscription-checkout-admin :is(.notice, .botsubscription-login-details) { margin: 1rem 0; box-shadow: none; border-radius: .5rem; }
+.botsubscription-checkout-admin > .notice { margin: 0; }
+.bs-admin-critical > h2 { margin: 0 0 .6rem; font-size: 1.125rem; }
+.botsubscription-checkout-admin .bs-admin-critical > .notice { margin: 0; }
+.botsubscription-checkout-admin .notice :is(p, ul) { margin-block: .6rem; max-width: none; }
+.bs-admin-card :is(.notice, .botsubscription-login-details) { max-width: 64rem; }
+.botsubscription-checkout-admin summary { cursor: pointer; color: var(--bs-accent); font-weight: 600; }
+.botsubscription-checkout-admin details > summary + * { margin-top: .75rem; }
+.botsubscription-checkout-disconnect summary { color: #9c292d; }
+.botsubscription-checkout-disconnect label:has(> input[type="checkbox"]) { display: flex; align-items: flex-start; gap: .55rem; }
+.botsubscription-checkout-disconnect input[type="checkbox"] { flex: none; margin: .2rem 0 0; }
+.bs-admin-card code { white-space: normal; user-select: all; font-size: .82rem; background: #f2f6f8; padding: .15rem .3rem; border-radius: .25rem; }
+
+.bs-admin-errors details { padding-block: .9rem; border-block-start: 1px solid var(--bs-line); }
+.bs-admin-errors details:last-child { padding-bottom: 0; }
+.bs-admin-errors summary {
+	display: grid;
+	align-items: center;
+	grid-template-columns: auto auto minmax(0, 1fr) auto;
+	gap: .4rem .8rem;
+	color: var(--bs-muted);
+	font-size: .83rem;
+	font-weight: 400;
+}
+.bs-admin-errors summary::-webkit-details-marker { display: none; }
+.bs-admin-error-code { font-weight: 650; color: #962e2b; }
+.bs-admin-http { justify-self: start; color: #8d2924; background: #fff0ec; padding: .18rem .5rem; border-radius: .45rem; font-weight: 600; line-height: 1.3; }
+.bs-admin-reference, .bs-admin-error-message { grid-column: 1 / -2; }
+.bs-admin-error-message { color: var(--bs-ink); font-size: .875rem; overflow-wrap: anywhere; }
+.bs-admin-errors summary > .dashicons { grid-area: 1 / -2 / 2 / -1; color: var(--bs-accent); line-height: 1; }
+.bs-admin-errors [open] > summary > .dashicons { transform: rotate(180deg); }
+.bs-admin-trace { display: grid; gap: .6rem; }
+.bs-admin-errors pre { margin: 0; padding: 1rem; border-radius: .65rem; background: #0b1626; color: #dcecfb; white-space: pre-wrap; font-size: .8rem; }
+.bs-admin-copy { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; }
+.botsubscription-checkout-admin.wrap .bs-admin-copy .button[hidden] { display: none; }
+.bs-admin-copy .button.is-copied .dashicons::before { content: "\f147"; }
+.bs-admin-copy-status { color: var(--bs-muted); font-size: .83rem; }
+
+@media (max-width: 1050px) {
+	.bs-admin-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 782px) {
+	.botsubscription-checkout-admin { margin-inline: 0 .625rem; }
+	.bs-admin-card :is(.form-table, .widefat) :is(th, td) { display: block; width: 100%; }
+	.bs-admin-card .widefat :is(th, td) { padding: .5rem .75rem; }
+	.bs-admin-card .widefat tr + tr > td { border-top: 0; }
+	.bs-admin-card .widefat tr > th { border-radius: .4rem; }
+	.bs-admin-card .form-table tr + tr > td { border-top: 0; }
+	.bs-admin-card .form-table th { padding: 1rem 0 0; }
+	.bs-admin-card .form-table td { padding: .5rem 0 1rem; }
+	.bs-admin-errors summary { grid-template-columns: minmax(0, 1fr) auto; }
+	.bs-admin-errors summary > :not(.dashicons) { grid-column: 1; }
+	.bs-admin-reference code { display: block; margin-top: .25rem; }
+	.bs-admin-hero::before { background-position: center; }
+}
+@media (max-width: 580px) {
+	.bs-admin-bar { gap: .6rem; }
+	.bs-admin-logo svg { height: 1.9rem; }
+	.bs-admin-hero p span { display: block; }
+	.bs-admin-stats { grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+	.bs-admin-stat { padding-block: .9rem; }
+	.bs-admin-stat > strong { font-size: 1.4rem; }
+	.bs-admin-status + .bs-admin-card-actions { grid-template-columns: minmax(0, 1fr); }
+	.bs-admin-card .form-table td > :is(a, select) + a { margin-inline-start: 0; margin-inline-end: .85rem; }
+	.bs-admin-hero::before { background-size: auto 65%; background-position: right bottom; -webkit-mask-image: none; mask-image: none; opacity: .55; }
+}

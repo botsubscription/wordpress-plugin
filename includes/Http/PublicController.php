@@ -1,0 +1,1000 @@
+<?php
+
+declare(strict_types=1);
+
+namespace BotSubscription\Checkout\Http;
+
+use BotSubscription\Checkout\Api\ApiException;
+use BotSubscription\Checkout\Auth\AuthException;
+use BotSubscription\Checkout\Auth\CustomerSessionService;
+use BotSubscription\Checkout\Auth\LoginReadiness;
+use BotSubscription\Checkout\Checkout\AccountService;
+use BotSubscription\Checkout\Checkout\BillingService;
+use BotSubscription\Checkout\Checkout\BillingVisibilityService;
+use BotSubscription\Checkout\Checkout\AttemptService;
+use BotSubscription\Checkout\Checkout\CheckoutException;
+use BotSubscription\Checkout\Checkout\ChatAccessService;
+use BotSubscription\Checkout\Checkout\CouponPreviewService;
+use BotSubscription\Checkout\Checkout\EntitlementService;
+use BotSubscription\Checkout\Checkout\PaymentMethodService;
+use BotSubscription\Checkout\Checkout\StorefrontService;
+use BotSubscription\Checkout\Config\PluginConfiguration;
+use BotSubscription\Checkout\Realtime\PollingPolicy;
+use BotSubscription\Checkout\Security\LocalDevelopment;
+use BotSubscription\Checkout\Security\PublicSession;
+use BotSubscription\Checkout\Security\RateLimiter;
+use BotSubscription\Checkout\Storage\OptionRepository;
+use BotSubscription\Checkout\Support\Logger;
+use RuntimeException;
+use Throwable;
+use WP_Error;
+use WP_REST_Request;
+use WP_REST_Response;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+final class PublicController {
+	public function __construct(
+		private readonly OptionRepository $options,
+		private readonly PublicSession $session,
+		private readonly RateLimiter $rate_limiter,
+		private readonly StorefrontService $storefront,
+		private readonly AttemptService $attempts,
+		private readonly Logger $logger,
+		private readonly CustomerSessionService $auth,
+		private readonly PaymentMethodService $payment_methods,
+		private readonly CouponPreviewService $coupons,
+		private readonly EntitlementService $entitlements,
+		private readonly AccountService $account,
+		private readonly ChatAccessService $chat,
+		private readonly BillingService $billing,
+		private readonly BillingVisibilityService $billing_visibility
+	) {
+	}
+
+	public function register(): void {
+		add_action( 'rest_api_init', array( $this, 'routes' ) );
+	}
+
+	public function routes(): void {
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/account/(?P<billing_operation>billing|billing-update)',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'billing_request' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/balance/topup',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'create_topup' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/account/(?P<section>history|documents|memberships|plan-availability|balance|transactions|document-download|targets|join)',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'account_read' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/attempts/(?P<attempt_id>[0-9a-fA-F-]{36})/cancel',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'cancel_attempt' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/attempts/(?P<attempt_id>[0-9a-fA-F-]{36})/resume',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'resume_attempt' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+		foreach (
+			array(
+				'coupon-preview' => 'coupon_preview',
+				'entitlement'    => 'entitlement',
+			) as $path => $callback
+		) {
+			register_rest_route(
+				PluginConfiguration::REST_NAMESPACE,
+				'/' . $path,
+				array(
+					'methods'             => 'POST',
+					'callback'            => array( $this, $callback ),
+					'permission_callback' => '__return_true',
+				)
+			);
+		}
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/payment-methods',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'payment_methods' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/requirements',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'requirements' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/bootstrap',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( $this, 'bootstrap' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/attempts',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'create_attempt' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/attempts/(?P<attempt_id>[0-9a-fA-F-]{36})',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( $this, 'attempt_status' ),
+				'permission_callback' => '__return_true',
+				'args'                => array(
+					'attempt_id' => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/auth/context',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( $this, 'auth_context' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/auth/login',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'start_login' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/auth/exchange',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'exchange_login' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
+		register_rest_route(
+			PluginConfiguration::REST_NAMESPACE,
+			'/auth/logout',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'logout' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+	}
+
+	public function bootstrap(): WP_REST_Response|WP_Error {
+		if ( ! $this->configured() ) {
+			return $this->error( 'CONFIGURATION_REQUIRED', 503 );
+		}
+
+		if ( ! $this->transport_ready() ) {
+			return $this->error( 'HTTPS_REQUIRED', 503 );
+		}
+
+		try {
+			$token                           = $this->session->current_or_create();
+			$session_hash                    = $this->session->hash( $token );
+			$customer                        = $this->auth->context( $session_hash );
+			$data                            = $customer->authenticated()
+				? $this->storefront->bootstrap( $customer->token(), $customer->customer_hash() )
+				: array(
+					'plans'                 => array(),
+					'merchant_accounts'     => array(),
+					'auth_restricted_total' => 0,
+				);
+			$data['csrf_token']              = $this->session->csrf_token( $token );
+			$data['authentication']          = $customer->public_data();
+			$data['polling_timeout_seconds'] = PollingPolicy::browser_timeout_seconds();
+			$active_attempt                  = $this->attempts->latest_active_for_session( $session_hash );
+			$data['active_attempt_id']       = $active_attempt['attempt_id'] ?? null;
+			$data['active_plan_attempt_id']  = null;
+			$data['active_topup_attempt_id'] = null;
+			if ( null !== $active_attempt ) {
+				$is_topup                        = 'balance' === $active_attempt['request_type'];
+				$other                           = $this->attempts->latest_active_for_session( $session_hash, $is_topup ? 'plan' : 'balance' );
+				$data['active_plan_attempt_id']  = ( $is_topup ? $other : $active_attempt )['attempt_id'] ?? null;
+				$data['active_topup_attempt_id'] = ( $is_topup ? $active_attempt : $other )['attempt_id'] ?? null;
+			}
+			if ( ! $customer->authenticated() ) {
+				$data['login_readiness'] = ( new LoginReadiness( $this->options ) )->status();
+			}
+
+			return $this->response( $data );
+		} catch ( ApiException $exception ) {
+			$this->log_api_error( 'bootstrap_failed', $exception );
+			return $this->api_error( $exception );
+		} catch ( CheckoutException $exception ) {
+			return $this->checkout_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( RuntimeException $exception ) {
+			$this->logger->debug( 'bootstrap_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'CHECKOUT_UNAVAILABLE', 503 );
+		}
+	}
+
+	public function auth_context(): WP_REST_Response|WP_Error {
+		if ( ! $this->configured() ) {
+			return $this->error( 'CONFIGURATION_REQUIRED', 503 );
+		}
+
+		if ( ! $this->transport_ready() ) {
+			return $this->error( 'HTTPS_REQUIRED', 503 );
+		}
+
+		try {
+			$token = $this->session->current_or_create();
+
+			return $this->response( array( 'csrf_token' => $this->session->csrf_token( $token ) ) );
+		} catch ( RuntimeException $exception ) {
+			$this->logger->debug( 'auth_context_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'CHECKOUT_UNAVAILABLE', 503 );
+		}
+	}
+
+	public function start_login( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+
+		if ( $session instanceof WP_Error ) {
+			return $session;
+		}
+
+		$retry_after = $this->rate_limiter->consume(
+			$this->session->hash( $session ),
+			'auth_init',
+			PluginConfiguration::AUTH_INIT_LIMIT,
+			PluginConfiguration::AUTH_RATE_WINDOW
+		);
+
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+
+		if ( strlen( $request->get_body() ) > PluginConfiguration::MAX_AUTH_REQUEST_BYTES ) {
+			return $this->error( 'REQUEST_TOO_LARGE', 413 );
+		}
+
+		$input = $request->get_json_params();
+
+		if ( ! is_array( $input ) || ! $this->valid_input_keys( $input, array( 'platform' ) ) || ! is_string( $input['platform'] ?? null ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+
+		try {
+			return $this->response( array( 'authorization_url' => $this->auth->login_url( $input['platform'] ) ) );
+		} catch ( ApiException $exception ) {
+			$this->log_api_error( 'customer_login_init_failed', $exception );
+			return $this->api_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( RuntimeException $exception ) {
+			$this->logger->debug( 'customer_login_init_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'LOGIN_UNAVAILABLE', 503 );
+		}
+	}
+
+	public function exchange_login( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+
+		if ( $session instanceof WP_Error ) {
+			return $session;
+		}
+
+		$retry_after = $this->rate_limiter->consume(
+			$this->session->hash( $session ),
+			'auth_exchange',
+			PluginConfiguration::AUTH_EXCHANGE_LIMIT,
+			PluginConfiguration::AUTH_RATE_WINDOW
+		);
+
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+
+		if ( strlen( $request->get_body() ) > PluginConfiguration::MAX_AUTH_REQUEST_BYTES ) {
+			return $this->error( 'REQUEST_TOO_LARGE', 413 );
+		}
+
+		$input      = $request->get_json_params();
+		$user_agent = $request->get_header( 'user-agent' );
+
+		if ( ! is_array( $input )
+			|| ! $this->valid_input_keys( $input, array( 'key' ) )
+			|| ! is_string( $input['key'] ?? null )
+			|| ! is_string( $user_agent )
+		) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+
+		try {
+			$customer  = $this->auth->exchange( $input['key'], $user_agent, $session );
+			$new_token = $this->session->current();
+
+			return $this->response(
+				array(
+					'authentication' => $customer->public_data(),
+					'csrf_token'     => null === $new_token ? '' : $this->session->csrf_token( $new_token ),
+				)
+			);
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( RuntimeException $exception ) {
+			$this->logger->debug( 'customer_exchange_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'LOGIN_RESTART_REQUIRED', 503 );
+		}
+	}
+
+	public function logout( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+
+		if ( $session instanceof WP_Error ) {
+			return $session;
+		}
+
+		if ( strlen( $request->get_body() ) > PluginConfiguration::MAX_AUTH_REQUEST_BYTES ) {
+			return $this->error( 'REQUEST_TOO_LARGE', 413 );
+		}
+
+		$input = $request->get_json_params();
+
+		if ( ! is_array( $input ) || ! $this->valid_input_keys( $input, array() ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+
+		try {
+			$this->auth->logout( $this->session->hash( $session ) );
+
+			return $this->response( array( 'authenticated' => false ) );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( RuntimeException $exception ) {
+			$this->logger->debug( 'customer_logout_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'LOGOUT_RETRY_REQUIRED', 503 );
+		}
+	}
+
+	public function payment_methods( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+		if ( $session instanceof WP_Error ) {
+			return $session;
+		}
+		$input = $request->get_json_params();
+		if ( strlen( $request->get_body() ) > 1024 || ! is_array( $input ) || ! $this->valid_input_keys( $input, array( 'operation', 'merchant_account_id', 'payment_method_id', 'confirmed' ) ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+		$operation = $input['operation'] ?? null;
+		if ( ! in_array( $operation, array( 'list', 'setup', 'remove' ), true ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+		$hash        = $this->session->hash( $session );
+		$retry_after = $this->rate_limiter->consume( $hash, 'methods_' . $operation, 'list' === $operation ? 20 : 1, 'list' === $operation ? 60 : 30 );
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+		try {
+			$customer = $this->auth->require_context( $hash );
+			if ( 'list' === $operation ) {
+				return $this->response( array( 'methods' => $this->payment_methods->methods( $customer ) ) );
+			}
+			if ( true !== ( $input['confirmed'] ?? false ) ) {
+				return $this->error( 'INVALID_REQUEST', 400 );
+			}
+			if ( 'setup' === $operation && is_string( $input['merchant_account_id'] ?? null ) ) {
+				return $this->response( array( 'setup_url' => $this->payment_methods->setup( $customer, $input['merchant_account_id'] ) ) );
+			}
+			if ( 'remove' === $operation && is_string( $input['payment_method_id'] ?? null ) ) {
+				$this->payment_methods->remove( $customer, $input['payment_method_id'] );
+				return $this->response( array( 'removed' => true ) );
+			}
+			return $this->error( 'INVALID_REQUEST', 400 );
+		} catch ( ApiException $exception ) {
+			$this->log_api_error( 'payment_method_operation_failed', $exception );
+			return $this->api_error( $exception );
+		} catch ( CheckoutException $exception ) {
+			return $this->checkout_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( Throwable $exception ) {
+			$this->logger->debug( 'payment_method_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'CHECKOUT_UNAVAILABLE', 503 );
+		}
+	}
+
+	public function resume_attempt( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		return $this->attempt_action( $request, false );
+	}
+
+	public function cancel_attempt( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		return $this->attempt_action( $request, true );
+	}
+
+	private function attempt_action( WP_REST_Request $request, bool $cancel ): WP_REST_Response|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+		if ( $session instanceof WP_Error ) {
+			return $session;
+		}
+		$input = $request->get_json_params();
+		if ( strlen( $request->get_body() ) > 1024 || ! is_array( $input ) || ! $this->valid_input_keys( $input, $cancel ? array( 'confirmed' ) : array() ) || ( $cancel && true !== ( $input['confirmed'] ?? null ) ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+		$operation   = $cancel ? 'cancel' : 'resume';
+		$hash        = $this->session->hash( $session );
+		$retry_after = $this->rate_limiter->consume( $hash, $operation, 1, 10 );
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+		try {
+			$customer = $this->auth->require_context( $hash );
+			if ( $cancel ) {
+				return $this->response( $this->attempts->cancel( (string) $request->get_param( 'attempt_id' ), $hash, $customer ) );
+			}
+			return $this->response( $this->attempts->resume( (string) $request->get_param( 'attempt_id' ), $hash, $customer ) );
+		} catch ( ApiException $exception ) {
+			$this->log_api_error( 'attempt_' . $operation . '_failed', $exception );
+			return $this->api_error( $exception );
+		} catch ( CheckoutException $exception ) {
+			return $this->checkout_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( Throwable $exception ) {
+			$this->logger->debug( 'attempt_' . $operation . '_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( $cancel ? 'CANCEL_UNAVAILABLE' : 'RESUME_UNAVAILABLE', 503 );
+		}
+	}
+
+	public function coupon_preview( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		return $this->customer_read( $request, 'coupon_preview' );
+	}
+
+	public function entitlement( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		return $this->customer_read( $request, 'entitlement' );
+	}
+
+	public function billing_request( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+		if ( $session instanceof WP_Error ) {
+			return $session;
+		}
+		$mutation = 'billing-update' === $request->get_param( 'billing_operation' );
+		$input    = $request->get_json_params();
+		$allowed  = $mutation ? array( 'changes' ) : array();
+		if ( strlen( $request->get_body() ) > 16384 || ! is_array( $input ) || ! $this->valid_input_keys( $input, $allowed )
+			|| ( $mutation && ! is_array( $input['changes'] ?? null ) ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+		$hash        = $this->session->hash( $session );
+		$retry_after = $mutation
+			? $this->rate_limiter->consume( $hash, 'billing_update', 1, 10 )
+			: $this->rate_limiter->consume( $hash, 'account_read', 20, 60 );
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+		$updating        = false;
+		$reading_profile = false;
+		try {
+			$customer = $this->auth->require_context( $hash );
+			if ( ! $this->billing_visibility->enabled() ) {
+				return $mutation ? $this->error( 'BILLING_NOT_AVAILABLE', 403 ) : $this->response( array( 'enabled' => false ) );
+			}
+			$updating        = $mutation;
+			$reading_profile = true;
+			$profile         = $mutation ? $this->billing->update( $customer, $input['changes'] ) : $this->billing->current( $customer );
+			return $this->response(
+				array(
+					'enabled' => true,
+					'profile' => $profile,
+				)
+			);
+		} catch ( ApiException $exception ) {
+			if ( $reading_profile && 401 === $exception->http_status() ) {
+				$this->auth->invalidate( $hash );
+			}
+			$status = $exception->http_status();
+			if ( $status < 400 || $status > 599 ) {
+				$status = 502;
+			}
+			return $updating
+				? $this->error( 'BILLING_UPDATE_UNCONFIRMED', $status, $exception->retry_after_seconds(), $exception->request_id() )
+				: $this->api_error( $exception );
+		} catch ( CheckoutException $exception ) {
+			return $updating && 'INVALID_BILLING_INPUT' !== $exception->error_code()
+				? $this->error( 'BILLING_UPDATE_UNCONFIRMED', $exception->http_status(), $exception->retry_after_seconds(), $exception->request_id() )
+				: $this->checkout_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( Throwable ) {
+			return $this->error( $updating ? 'BILLING_UPDATE_UNCONFIRMED' : 'CUSTOMER_READ_UNAVAILABLE', 503 );
+		}
+	}
+
+	public function account_read( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+		if ( $session instanceof WP_Error ) {
+			return $session;
+		}
+		$section = (string) $request->get_param( 'section' );
+		$input   = $request->get_json_params();
+		$allowed = match ( $section ) {
+			'balance', 'plan-availability' => array(),
+			'document-download' => array( 'document_id' ),
+			'targets' => array( 'plan_id' ),
+			'join' => array( 'plan_id', 'target_id' ),
+			default => array( 'offset' ),
+		};
+		if ( strlen( $request->get_body() ) > 1024 || ! is_array( $input ) || ! $this->valid_input_keys( $input, $allowed ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+		$offset = array_key_exists( 'offset', $input ) ? $input['offset'] : 0;
+		if ( in_array( $section, array( 'targets', 'join' ), true ) && ( ! is_string( $input['plan_id'] ?? null ) || ( 'join' === $section && ! is_string( $input['target_id'] ?? null ) ) ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+		if ( ! is_int( $offset ) || $offset < 0 || $offset > 1000000 || ( 'document-download' === $section && ! is_string( $input['document_id'] ?? null ) ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+		$hash        = $this->session->hash( $session );
+		$retry_after = $this->rate_limiter->consume( $hash, 'account_read', 20, 60 );
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+		try {
+			$customer = $this->auth->require_context( $hash );
+			$data     = match ( $section ) {
+				'history' => $this->account->history( $customer, $offset ),
+				'documents' => $this->account->documents( $customer, $offset ),
+				'memberships' => $this->account->memberships( $customer, $offset ),
+				'plan-availability' => $this->account->plan_restrictions( $customer ),
+				'balance' => $this->account->balance( $customer ),
+				'transactions' => $this->account->transactions( $customer, $offset ),
+				'document-download' => $this->account->document_download( $customer, $input['document_id'] ),
+				'targets' => $this->chat->targets( $customer, $input['plan_id'] ),
+				'join' => $this->chat->join( $customer, $input['plan_id'], $input['target_id'] ),
+				default => throw new CheckoutException( 'Unknown account section.', 'INVALID_REQUEST', 400 ),
+			};
+			return $this->response( $data );
+		} catch ( ApiException $exception ) {
+			$this->log_api_error( 'account_read_failed', $exception );
+			return $this->api_error( $exception );
+		} catch ( CheckoutException $exception ) {
+			return $this->checkout_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( Throwable $exception ) {
+			$this->logger->debug( 'account_read_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'CUSTOMER_READ_UNAVAILABLE', 503 );
+		}
+	}
+
+	private function customer_read( WP_REST_Request $request, string $operation ): WP_REST_Response|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+		if ( $session instanceof WP_Error ) {
+			return $session;
+		}
+		$hash        = $this->session->hash( $session );
+		$retry_after = $this->rate_limiter->consume( $hash, $operation, 20, 60 );
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+		$input   = $request->get_json_params();
+		$allowed = 'coupon_preview' === $operation ? array( 'plan_id', 'coupon_code' ) : array();
+		if ( strlen( $request->get_body() ) > 1024 || ! is_array( $input ) || ! $this->valid_input_keys( $input, $allowed )
+			|| ( 'coupon_preview' === $operation && ( ! is_string( $input['plan_id'] ?? null ) || ! is_string( $input['coupon_code'] ?? null ) ) ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+		try {
+			$customer = $this->auth->require_context( $hash );
+			$data     = 'coupon_preview' === $operation
+				? $this->coupons->preview( $customer, $input['plan_id'], $input['coupon_code'] )
+				: $this->entitlements->current( $customer );
+			return $this->response( $data );
+		} catch ( ApiException $exception ) {
+			$this->log_api_error( $operation . '_failed', $exception );
+			return $this->api_error( $exception );
+		} catch ( CheckoutException $exception ) {
+			return $this->checkout_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( Throwable $exception ) {
+			$this->logger->debug( $operation . '_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'CUSTOMER_READ_UNAVAILABLE', 503 );
+		}
+	}
+
+	public function requirements( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+		if ( $session instanceof WP_Error ) {
+			return $session;
+		}
+		$hash        = $this->session->hash( $session );
+		$retry_after = $this->rate_limiter->consume( $hash, 'requirements', 30, 60 );
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+		$input = $request->get_json_params();
+		if ( strlen( $request->get_body() ) > 1024 || ! is_array( $input ) || ! $this->valid_input_keys( $input, array( 'merchant_account_id' ) ) || ! is_string( $input['merchant_account_id'] ?? null ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+		try {
+			$customer = $this->auth->require_context( $hash );
+			$catalog  = $this->storefront->bootstrap( $customer->token(), $customer->customer_hash() );
+			$merchant = $this->storefront->require_merchant_account( $catalog['merchant_accounts'], $input['merchant_account_id'] );
+			return $this->response( $this->storefront->requirements( $merchant ) );
+		} catch ( ApiException $exception ) {
+			$this->log_api_error( 'merchant_requirements_failed', $exception );
+			return $this->api_error( $exception );
+		} catch ( CheckoutException $exception ) {
+			return $this->checkout_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( Throwable $exception ) {
+			$this->logger->debug( 'merchant_requirements_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'REQUIREMENTS_UNAVAILABLE', 503 );
+		}
+	}
+
+	public function create_attempt( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		return $this->create_payment( $request, false );
+	}
+
+	public function create_topup( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		return $this->create_payment( $request, true );
+	}
+
+	private function create_payment( WP_REST_Request $request, bool $balance ): WP_REST_Response|WP_Error {
+		if ( ! $this->configured() ) {
+			return $this->error( 'CONFIGURATION_REQUIRED', 503 );
+		}
+
+		if ( ! $this->transport_ready() ) {
+			return $this->error( 'HTTPS_REQUIRED', 503 );
+		}
+
+		if ( ! $this->session->verify_mutation( $request ) ) {
+			return $this->error( 'CSRF_CHECK_FAILED', 403 );
+		}
+
+		$token = $this->session->current();
+
+		if ( null === $token ) {
+			return $this->error( 'SESSION_REQUIRED', 403 );
+		}
+
+		$retry_after = $this->rate_limiter->consume( $this->session->hash( $token ) );
+
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+
+		if ( strlen( $request->get_body() ) > PluginConfiguration::MAX_PUBLIC_REQUEST_BYTES ) {
+			return $this->error( 'REQUEST_TOO_LARGE', 413 );
+		}
+
+		$input = $request->get_json_params();
+
+		if ( ! is_array( $input ) || ( $balance
+			? ! $this->valid_input_keys( $input, array( 'idempotency_key', 'replace_attempt_id', 'amount', 'merchant_account_id', 'payment_method_id', 'save_payment_method', 'pay_currency', 'pay_network', 'expected_gross_amount' ) )
+			: ! $this->valid_attempt_input_keys( $input ) ) ) {
+			return $this->error( 'INVALID_REQUEST', 400 );
+		}
+
+		try {
+			$session_hash = $this->session->hash( $token );
+			$customer     = $this->auth->require_context( $session_hash );
+			$result       = $balance
+				? $this->attempts->create_balance( $input, $session_hash, $customer )
+				: $this->attempts->create( $input, $session_hash, $customer );
+
+			return $this->response( $result, 201 );
+		} catch ( ApiException $exception ) {
+			$this->log_api_error( 'attempt_creation_failed', $exception );
+			return $this->api_error( $exception );
+		} catch ( CheckoutException $exception ) {
+			return $this->checkout_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( Throwable $exception ) {
+			$this->logger->debug( 'attempt_creation_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'CHECKOUT_UNAVAILABLE', 503 );
+		}
+	}
+
+	public function attempt_status( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		if ( ! $this->transport_ready() ) {
+			return $this->error( 'HTTPS_REQUIRED', 503 );
+		}
+
+		$token = $this->session->current();
+
+		if ( null === $token ) {
+			return $this->error( 'ATTEMPT_NOT_FOUND', 404 );
+		}
+
+		$session_hash = $this->session->hash( $token );
+		$retry_after  = $this->rate_limiter->consume( $session_hash, 'attempt_status', 60, MINUTE_IN_SECONDS );
+		if ( null !== $retry_after ) {
+			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+		}
+
+		try {
+			$result = $this->attempts->status(
+				(string) $request->get_param( 'attempt_id' ),
+				$session_hash
+			);
+
+			return $this->response( $result );
+		} catch ( ApiException $exception ) {
+			$this->log_api_error( 'attempt_status_failed', $exception );
+			return $this->api_error( $exception );
+		} catch ( CheckoutException $exception ) {
+			return $this->checkout_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
+		} catch ( Throwable $exception ) {
+			$this->logger->debug( 'attempt_status_local_failure', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'CHECKOUT_UNAVAILABLE', 503 );
+		}
+	}
+
+	private function configured(): bool {
+		return $this->options->has_api_key() && '' !== $this->options->project_id();
+	}
+
+	private function auth_mutation_session( WP_REST_Request $request ): string|WP_Error {
+		if ( ! $this->configured() ) {
+			return $this->error( 'CONFIGURATION_REQUIRED', 503 );
+		}
+
+		if ( ! $this->transport_ready() ) {
+			return $this->error( 'HTTPS_REQUIRED', 503 );
+		}
+
+		if ( ! $this->session->verify_mutation( $request ) ) {
+			return $this->error( 'CSRF_CHECK_FAILED', 403 );
+		}
+
+		$session = $this->session->current();
+
+		return null === $session ? $this->error( 'SESSION_REQUIRED', 403 ) : $session;
+	}
+
+	/**
+	 * @param array<array-key, mixed> $input Public JSON object.
+	 */
+	private function valid_attempt_input_keys( array $input ): bool {
+		$allowed = array(
+			'idempotency_key',
+			'replace_attempt_id',
+			'plan_id',
+			'merchant_account_id',
+			'email',
+			'pay_currency',
+			'pay_network',
+			'payment_type',
+			'coupon_code',
+			'payment_method_id',
+		);
+
+		return $this->valid_input_keys( $input, $allowed );
+	}
+
+	/**
+	 * @param array<array-key, mixed> $input Public JSON object.
+	 * @param list<string>            $allowed Allowed field names.
+	 */
+	private function valid_input_keys( array $input, array $allowed ): bool {
+		foreach ( array_keys( $input ) as $key ) {
+			if ( ! is_string( $key ) || ! in_array( $key, $allowed, true ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private function transport_ready(): bool {
+		return LocalDevelopment::is_https_or_loopback( home_url( '/' ) );
+	}
+
+	/**
+	 * @param array<string, mixed> $data Response data.
+	 */
+	private function response( array $data, int $status = 200 ): WP_REST_Response {
+		$response = new WP_REST_Response( array( 'data' => $data ), $status );
+		$response->header( 'Cache-Control', 'no-store, private, max-age=0' );
+		$response->header( 'Pragma', 'no-cache' );
+		$response->header( 'X-Content-Type-Options', 'nosniff' );
+
+		return $response;
+	}
+
+	private function api_error( ApiException $exception ): WP_Error {
+		$status = $exception->http_status();
+
+		if ( $status < 400 || $status > 599 ) {
+			$status = 502;
+		}
+
+		return $this->error(
+			$exception->error_code(),
+			$status,
+			$exception->retry_after_seconds(),
+			$exception->request_id()
+		);
+	}
+
+	private function checkout_error( CheckoutException $exception ): WP_Error {
+		$error = $this->error(
+			$exception->error_code(),
+			$exception->http_status(),
+			$exception->retry_after_seconds(),
+			$exception->request_id()
+		);
+		if ( in_array( $exception->error_code(), array( 'IDEMPOTENCY_CONFLICT', 'REPLAY_UNVERIFIABLE', 'PURCHASE_IN_PROGRESS' ), true ) && wp_is_uuid( $exception->attempt_id() ) ) {
+			$data               = $error->get_error_data();
+			$data['attempt_id'] = $exception->attempt_id();
+			$error->add_data( $data );
+		}
+		return $error;
+	}
+
+	private function auth_error( AuthException $exception ): WP_Error {
+		return $this->error(
+			$exception->error_code(),
+			$exception->http_status(),
+			$exception->retry_after_seconds(),
+			$exception->request_id()
+		);
+	}
+
+	private function error(
+		string $code,
+		int $status,
+		?int $retry_after = null,
+		string $request_id = ''
+	): WP_Error {
+		if ( $status < 400 || $status > 599 || '' === get_status_header_desc( $status ) ) {
+			$status = 502;
+		}
+		$data = array( 'status' => $status );
+
+		if ( null !== $retry_after ) {
+			$data['retry_after_seconds'] = $retry_after;
+		}
+
+		if ( '' !== $request_id ) {
+			$data['request_id'] = $request_id;
+		}
+
+		return new WP_Error(
+			'botsubscription_checkout_' . strtolower( $this->bounded_code( $code ) ),
+			$this->message( $code ),
+			$data
+		);
+	}
+
+	private function message( string $code ): string {
+		return match ( $code ) {
+			'DUPLICATE_ACTIVE_MEMBERSHIP', 'DUPLICATE_ACTIVE_SUBSCRIPTION' => __( 'You already have access to this plan. Open your membership to see your chats or choose a different plan.', 'botsubscription-checkout' ),
+			'PURCHASE_IN_PROGRESS' => __( 'You already started a payment for this plan. Finish that payment, or choose another plan.', 'botsubscription-checkout' ),
+			'RENEWAL_IN_PROGRESS' => __( 'A renewal payment is being retried. Check your membership before trying to pay again.', 'botsubscription-checkout' ),
+			'INVALID_CHAT_IDENTIFIER', 'CHAT_TARGET_UNAVAILABLE', 'INVALID_CHAT_RESPONSE' => __( 'Chat access could not be verified. Refresh Memberships and try again.', 'botsubscription-checkout' ),
+			'BILLING_NOT_AVAILABLE' => __( 'Billing details are not available on this site.', 'botsubscription-checkout' ),
+			'INVALID_BILLING_INPUT' => __( 'Check the billing fields and enter valid values.', 'botsubscription-checkout' ),
+			'INVALID_BILLING_RESPONSE' => __( 'Billing details could not be verified. Please refresh them.', 'botsubscription-checkout' ),
+			'BILLING_UPDATE_UNCONFIRMED' => __( 'Your billing changes could not be confirmed. Refresh billing details before trying to save again.', 'botsubscription-checkout' ),
+			'INVALID_TOPUP_AMOUNT' => __( 'Enter an amount above 0 and up to 10,000, such as 25.50.', 'botsubscription-checkout' ),
+			'INVALID_SAVE_CONSENT' => __( 'Choose whether to save this payment method for future payments.', 'botsubscription-checkout' ),
+			'QUOTE_STALE' => __( 'The amount has changed. Check the new amount before you try again.', 'botsubscription-checkout' ),
+			'INVALID_ACCOUNT_RESPONSE' => __( 'Your account details could not be verified. Please try again.', 'botsubscription-checkout' ),
+			'RESUME_UNAVAILABLE', 'RESUME_NOT_AVAILABLE', 'PAYMENT_RESUME_UNAVAILABLE' => __( 'We couldn’t reopen this payment. Check payment status before you start a new payment.', 'botsubscription-checkout' ),
+			'CANCEL_UNAVAILABLE', 'CANCEL_NOT_AVAILABLE', 'PAYMENT_CANCELLATION_UNAVAILABLE', 'PAYMENT_CANCELLATION_UNCONFIRMED' => __( 'We couldn’t confirm the cancellation. Check payment status before you start a new payment.', 'botsubscription-checkout' ),
+			'CUSTOMER_READ_UNAVAILABLE', 'INVALID_ENTITLEMENT_RESPONSE' => __( 'Your account information could not be refreshed. Please try again.', 'botsubscription-checkout' ),
+			'INVALID_COUPON_RESPONSE' => __( 'We couldn’t check this coupon code right now. It will be checked when you continue to payment.', 'botsubscription-checkout' ),
+			'PAYMENT_METHOD_RETURN_URL_INVALID' => __( 'Saving a payment method isn’t available on this site right now. Please contact the site owner.', 'botsubscription-checkout' ),
+			'PAYMENT_METHOD_INVALID' => __( 'This saved payment method can’t be used with the selected payment option. Choose “Use another card or account” instead.', 'botsubscription-checkout' ),
+			'PAYMENT_METHOD_SAVE_NOT_SUPPORTED', 'MANAGED_PAYMENTS_PROVIDER_OWNED' => __( 'This payment provider can’t save a payment method here. You can still pay with it at checkout.', 'botsubscription-checkout' ),
+			'INVALID_PAYMENT_METHODS_RESPONSE', 'PAYMENT_METHOD_SETUP_UNCERTAIN', 'PAYMENT_METHOD_REMOVAL_UNCERTAIN' => __( 'We couldn’t confirm this change. Refresh your saved payment methods before you try again.', 'botsubscription-checkout' ),
+			'IDEMPOTENCY_CONFLICT', 'REPLAY_UNVERIFIABLE' => __( 'A payment was already started from this checkout. Check payment status before you pay again, so you aren’t charged twice.', 'botsubscription-checkout' ),
+			'REQUIREMENTS_UNAVAILABLE' => __( 'This payment option isn’t loading right now. Choose another one or try again later.', 'botsubscription-checkout' ),
+			'NO_SETTLEMENT_CURRENCIES' => __( 'The payment provider has no currencies available right now. Please try again later or contact the site owner.', 'botsubscription-checkout' ),
+			'CONFIGURATION_REQUIRED', 'PROJECT_NOT_CONFIGURED' => __( 'Checkout is not configured on this site.', 'botsubscription-checkout' ),
+			'HTTPS_REQUIRED' => __( 'Checkout requires HTTPS on this site.', 'botsubscription-checkout' ),
+			'CSRF_CHECK_FAILED', 'SESSION_REQUIRED' => __( 'Your checkout session could not be verified. Refresh the page and try again.', 'botsubscription-checkout' ),
+			'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_INVALID' => __( 'Please log in to continue.', 'botsubscription-checkout' ),
+			'INVALID_LOGIN_PLATFORM', 'LOGIN_PLATFORM_NOT_AVAILABLE' => __( 'The selected login option is not available on this site.', 'botsubscription-checkout' ),
+			'LOGIN_REDIRECT_NOT_ALLOWED', 'LOGIN_RETURN_URL_UNAVAILABLE' => __( 'Login isn’t set up for this site yet. Please contact the site owner.', 'botsubscription-checkout' ),
+			'LOGIN_INITIALIZATION_REJECTED' => __( 'Login could not start. Try again when the button becomes available. If this continues, share the support reference with the site owner.', 'botsubscription-checkout' ),
+			'LOGIN_EXPIRED' => __( 'This login link expired or was already used. Start login again.', 'botsubscription-checkout' ),
+			'LOGIN_RESTART_REQUIRED', 'LOGIN_UNAVAILABLE', 'LOGIN_CLIENT_INVALID', 'INVALID_LOGIN_RESPONSE', 'INVALID_EXCHANGE_RESPONSE', 'INVALID_SESSION_RESPONSE' => __( 'Customer login could not be completed. Start login again in a moment.', 'botsubscription-checkout' ),
+			'LOGOUT_RETRY_REQUIRED' => __( 'We couldn’t log you out. Please try again.', 'botsubscription-checkout' ),
+			'ACCOUNT_UNAVAILABLE', 'ACCOUNT_LINK_REQUIRED' => __( 'Your account needs attention before you can check out. Please contact the site owner.', 'botsubscription-checkout' ),
+			'INVALID_REQUEST', 'REQUEST_TOO_LARGE' => __( 'The checkout request is invalid. Refresh the page and try again.', 'botsubscription-checkout' ),
+			'PLAN_NOT_AVAILABLE' => __( 'The selected plan is no longer available.', 'botsubscription-checkout' ),
+			'MERCHANT_ACCOUNT_NOT_AVAILABLE', 'MERCHANT_ACCOUNT_NOT_ALLOWED' => __( 'The selected payment option is no longer available.', 'botsubscription-checkout' ),
+			'PAYMENT_GATEWAY_UNAVAILABLE' => __( 'This payment option is unavailable. Choose another option or contact the site owner with the support reference.', 'botsubscription-checkout' ),
+			'ENVIRONMENT_MISMATCH' => __( 'This payment option isn’t available on this site right now. Choose another one or contact the site owner.', 'botsubscription-checkout' ),
+			'INVALID_PAYMENT_ENVIRONMENT' => __( 'This payment option couldn’t be checked. Please contact the site owner.', 'botsubscription-checkout' ),
+			'PAYMENT_RETURN_URL_NOT_ALLOWED' => __( 'This payment option isn’t set up for this site yet. Please contact the site owner.', 'botsubscription-checkout' ),
+			'INVALID_EMAIL' => __( 'Enter a valid email address.', 'botsubscription-checkout' ),
+			'INVALID_CURRENCY', 'CURRENCY_NOT_AVAILABLE', 'CURRENCY_NOT_SUPPORTED' => __( 'The selected currency is not available.', 'botsubscription-checkout' ),
+			'NETWORK_NOT_SUPPORTED', 'INVALID_CHECKOUT_OPTION' => __( 'The selected payment network is not available.', 'botsubscription-checkout' ),
+			'INVALID_PAYMENT_TYPE', 'PAYMENT_TYPE_NOT_SUPPORTED' => __( 'The selected payment type is not available for this payment option.', 'botsubscription-checkout' ),
+			'INVALID_COUPON_CODE' => __( 'Enter a valid coupon code.', 'botsubscription-checkout' ),
+			'COUPON_NOT_APPLICABLE' => __( 'This coupon cannot be applied to the selected plan.', 'botsubscription-checkout' ),
+			'ATTEMPT_NOT_FOUND' => __( 'We can’t find this payment in this browser. If you started it on another device or browser, check it there.', 'botsubscription-checkout' ),
+			'UPSTREAM_UNAVAILABLE', 'MALFORMED_RESPONSE', 'INVALID_RESPONSE_SHAPE', 'INVALID_CHECKOUT_RESPONSE', 'RESPONSE_TOO_LARGE' => __( 'Checkout is temporarily unavailable. Please try again.', 'botsubscription-checkout' ),
+			'UNAUTHORIZED', 'FORBIDDEN' => __( 'Checkout isn’t available on this site right now. Please contact the site owner.', 'botsubscription-checkout' ),
+			'RATE_LIMITED', 'UPSTREAM_ERROR' => __( 'Checkout is temporarily busy. Please wait and try again.', 'botsubscription-checkout' ),
+			default => __( 'Checkout could not complete this request. Please try again.', 'botsubscription-checkout' ),
+		};
+	}
+
+	private function bounded_code( string $code ): string {
+		$code = strtoupper( preg_replace( '/[^A-Za-z0-9_.-]/', '', $code ) ?? '' );
+
+		return '' !== $code ? substr( $code, 0, 64 ) : 'UNKNOWN_ERROR';
+	}
+
+	private function log_api_error( string $category, ApiException $exception ): void {
+		$this->logger->debug(
+			$category,
+			array(
+				'error_code'  => $exception->error_code(),
+				'http_status' => $exception->http_status(),
+				'request_id'  => $exception->request_id(),
+			)
+		);
+	}
+}

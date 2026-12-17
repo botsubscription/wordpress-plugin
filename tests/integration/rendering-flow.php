@@ -1,0 +1,109 @@
+<?php
+
+if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
+	exit( 1 );
+}
+
+use BotSubscription\Checkout\Config\PluginConfiguration;
+
+$settings = get_option( PluginConfiguration::SETTINGS_OPTION, array() );
+$page_id  = is_array( $settings ) ? (int) ( $settings['checkout_page_id'] ?? 0 ) : 0;
+
+if ( $page_id <= 0 || 'page' !== get_post_type( $page_id ) ) {
+	fwrite( STDERR, "Failed: selected checkout page is missing.\n" );
+	exit( 1 );
+}
+
+$updated = wp_update_post(
+	array(
+		'ID'           => $page_id,
+		'post_name'    => 'checkout',
+		'post_content' => '<p>Selected checkout page content.</p>',
+		'post_status'  => 'publish',
+	),
+	true
+);
+
+if ( is_wp_error( $updated ) ) {
+	fwrite( STDERR, "Failed: checkout page could not be published.\n" );
+	exit( 1 );
+}
+
+$shortcode_page = get_page_by_path( 'checkout-shortcode', OBJECT, 'page' );
+
+if ( ! $shortcode_page instanceof WP_Post ) {
+	$shortcode_page_id = wp_insert_post(
+		array(
+			'post_title'   => 'Shortcode Checkout',
+			'post_name'    => 'checkout-shortcode',
+			'post_content' => '[botsubscription_checkout compact="true" show_title="false"]',
+			'post_status'  => 'publish',
+			'post_type'    => 'page',
+		),
+		true
+	);
+
+	if ( is_wp_error( $shortcode_page_id ) ) {
+		fwrite( STDERR, "Failed: shortcode checkout page could not be created.\n" );
+		exit( 1 );
+	}
+} else {
+	$shortcode_page_id = $shortcode_page->ID;
+}
+
+update_option( 'botsubscription_checkout_test_shortcode_page_id', $shortcode_page_id, false );
+
+$styled_page = get_page_by_path( 'checkout-styled-block', OBJECT, 'page' );
+
+if ( ! $styled_page instanceof WP_Post ) {
+	$styled_page_id = wp_insert_post(
+		array(
+			'post_title'   => 'Styled Block Checkout',
+			'post_name'    => 'checkout-styled-block',
+			'post_content' => '<!-- wp:botsubscription/checkout {"align":"wide","className":"designer-checkout","backgroundColor":"black","textColor":"white","style":{"border":{"radius":"23px"}}} /-->',
+			'post_status'  => 'publish',
+			'post_type'    => 'page',
+		),
+		true
+	);
+
+	if ( is_wp_error( $styled_page_id ) ) {
+		fwrite( STDERR, "Failed: styled checkout block page could not be created.\n" );
+		exit( 1 );
+	}
+} else {
+	$styled_page_id = $styled_page->ID;
+}
+
+update_option( 'botsubscription_checkout_test_styled_page_id', $styled_page_id, false );
+
+$template_filter = static function ( string $path, array $attributes ): string {
+	unset( $path, $attributes );
+	return '/tests/fixtures/theme/checkout.php';
+};
+$before_hook     = static function ( array $attributes, string $instance_id ): void {
+	unset( $attributes, $instance_id );
+	echo '<span data-checkout-before="true"></span>';
+};
+$after_hook      = static function ( array $attributes, string $instance_id ): void {
+	unset( $attributes, $instance_id );
+	echo '<span data-checkout-after="true"></span>';
+};
+
+add_filter( 'botsubscription_checkout_template_path', $template_filter, 10, 2 );
+add_action( 'botsubscription_checkout_before', $before_hook, 10, 2 );
+add_action( 'botsubscription_checkout_after', $after_hook, 10, 2 );
+$customized = do_shortcode( '[botsubscription_checkout]' );
+remove_filter( 'botsubscription_checkout_template_path', $template_filter, 10 );
+remove_action( 'botsubscription_checkout_before', $before_hook, 10 );
+remove_action( 'botsubscription_checkout_after', $after_hook, 10 );
+
+if ( ! str_contains( $customized, 'data-template-override="true"' )
+	|| ! str_contains( $customized, 'data-checkout-before="true"' )
+	|| ! str_contains( $customized, 'data-checkout-after="true"' )
+) {
+	fwrite( STDERR, "Failed: checkout theme extension points did not render.\n" );
+	exit( 1 );
+}
+
+fwrite( STDOUT, "Automatic, shortcode, styled-block, and template-override rendering prepared.\n" );

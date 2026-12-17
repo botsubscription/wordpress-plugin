@@ -1,0 +1,102 @@
+<?php
+
+declare(strict_types=1);
+
+namespace BotSubscription\Checkout\Frontend;
+
+use BotSubscription\Checkout\Storage\OptionRepository;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+final class PortalPages {
+	public function __construct( private readonly OptionRepository $options ) {
+	}
+
+	/** @return array<string, string> */
+	public static function sections(): array {
+		return array(
+			'memberships'      => __( 'Memberships', 'botsubscription-checkout' ),
+			'payment-methods'  => __( 'Payment methods', 'botsubscription-checkout' ),
+			'payment-history'  => __( 'Payment history', 'botsubscription-checkout' ),
+			'documents'        => __( 'Documents', 'botsubscription-checkout' ),
+			'billing'          => __( 'Billing details', 'botsubscription-checkout' ),
+			'balance'          => __( 'Balance', 'botsubscription-checkout' ),
+			'balance-activity' => __( 'Balance activity', 'botsubscription-checkout' ),
+		);
+	}
+
+	/** @return array<string, int> */
+	public function assigned(): array {
+		$options = $this->options->all();
+		$ids     = array( 'checkout' => (int) $options['checkout_page_id'] );
+		foreach ( self::sections() as $slug => $label ) {
+			$id = (int) ( $options['account_page_ids'][ $slug ] ?? 0 );
+			if ( $id > 0 && ! in_array( $id, $ids, true ) && 'page' === get_post_type( $id ) && 'trash' !== get_post_status( $id ) ) {
+				$ids[ $slug ] = $id;
+			}
+		}
+		return $ids;
+	}
+
+	/** @return array<string, string> */
+	public function permalinks(): array {
+		$links = array();
+		foreach ( $this->assigned() as $slug => $id ) {
+			if ( $id > 0 && 'publish' === get_post_status( $id ) ) {
+				$url = get_permalink( $id );
+				if ( is_string( $url ) && '' !== $url ) {
+					$links[ $slug ] = esc_url_raw( $url );
+				}
+			}
+		}
+		return $links;
+	}
+
+	public function publish_missing(): bool {
+		$ids      = $this->assigned();
+		$checkout = $ids['checkout'];
+		if ( ! current_user_can( 'publish_pages' ) || $checkout <= 0 || 'publish' !== get_post_status( $checkout ) || 'page' !== get_post_type( $checkout ) ) {
+			return false;
+		}
+
+		$template = get_page_template_slug( $checkout );
+		$attrs    = array( 'align' => 'wide' );
+		foreach ( parse_blocks( (string) get_post_field( 'post_content', $checkout, 'raw' ) ) as $block ) {
+			if ( 'botsubscription/checkout' === $block['blockName'] ) {
+				$attrs = array_intersect_key( $block['attrs'], array_flip( array( 'align', 'style', 'fontSize', 'textColor', 'backgroundColor', 'gradient' ) ) );
+				break;
+			}
+		}
+		$content = get_comment_delimited_block_content( 'botsubscription/checkout', $attrs, '' );
+		foreach ( self::sections() as $slug => $label ) {
+			if ( isset( $ids[ $slug ] ) ) {
+				continue;
+			}
+			$id = wp_insert_post(
+				wp_slash(
+					array(
+						'post_title'   => $label,
+						'post_name'    => $slug,
+						'post_type'    => 'page',
+						'post_status'  => 'publish',
+						'post_content' => $content,
+					)
+				),
+				true
+			);
+			if ( is_wp_error( $id ) || ! $id ) {
+				return false;
+			}
+			if ( $template ) {
+				update_post_meta( $id, '_wp_page_template', $template );
+			}
+			// Persist each assignment so a partial run can continue without duplicates.
+			$options                              = $this->options->all();
+			$options['account_page_ids'][ $slug ] = $id;
+			$this->options->save( $options );
+		}
+		return true;
+	}
+}

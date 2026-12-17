@@ -1,0 +1,7 @@
+{
+  "code": 200,
+  "data": {
+    "token": "synthetic.header.payload.signature",
+    "expires_at": "2030-01-01T12:00:00.000Z"
+  }
+}

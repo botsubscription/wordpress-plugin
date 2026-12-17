@@ -1,0 +1,14 @@
+{
+  "name": "botsubscription-checkout",
+  "version": "0.6.9",
+  "private": true,
+  "description": "Development checks for the BotSubscription WordPress plugin.",
+  "license": "GPL-2.0-or-later",
+  "scripts": {
+    "check:js": "node --check assets/js/checkout-state.js && node --check assets/js/checkout.js && node --check assets/js/admin.js && node --check blocks/checkout/editor.js",
+    "test:js": "node --test tests/js/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "code": 200,
+  "request_id": "10000000-0000-4000-8000-000000000104",
+  "method": "GET",
+  "path": "/v2/projects/40000000-0000-4000-8000-000000000001/oauth/session",
+  "data": {
+    "authenticated": true,
+    "token": "synthetic.newer.signature",
+    "expires_at": "2030-01-04T12:00:00.000Z",
+    "allowed_platforms": [
+      "discord"
+    ],
+    "user": {
+      "user_id": "synthetic-discord-user",
+      "platform": "discord",
+      "is_banned": false
+    },
+    "session": {
+      "issued_at": "2030-01-02T12:00:00.000Z",
+      "expires_at": "2030-01-04T12:00:00.000Z"
+    }
+  }
+}

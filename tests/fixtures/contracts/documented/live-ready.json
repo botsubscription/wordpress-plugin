@@ -1,0 +1,9 @@
+{
+  "event": "ready",
+  "connection_id": "70000000-0000-4000-8000-000000000001",
+  "channels": [
+    "payment-requests",
+    "targets",
+    "payment-methods"
+  ]
+}

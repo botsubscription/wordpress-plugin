@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "code": 200,
+  "request_id": "10000000-0000-4000-8000-000000000103",
+  "method": "GET",
+  "path": "/v2/projects/40000000-0000-4000-8000-000000000001/oauth/session",
+  "data": {
+    "authenticated": false,
+    "token": null,
+    "expires_at": null,
+    "allowed_platforms": [
+      "discord"
+    ],
+    "web_portal": {
+      "project_id": "40000000-0000-4000-8000-000000000001"
+    }
+  }
+}

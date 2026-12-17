@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "code": 200,
+  "request_id": "10000000-0000-4000-8000-000000000106",
+  "method": "POST",
+  "path": "/v2/projects/40000000-0000-4000-8000-000000000001/payment-requests",
+  "data": {
+    "payment_request_id": "70000000-0000-4000-8000-000000000001",
+    "status": "pending",
+    "amount": "9.99",
+    "currency": "USD",
+    "provider": "stripe",
+    "merchant_account_id": "60000000-0000-4000-8000-000000000001",
+    "payment_url": "https://checkout.example.invalid/session/synthetic",
+    "reused": false
+  }
+}

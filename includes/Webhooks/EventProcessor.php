@@ -1,0 +1,135 @@
+<?php
+
+declare(strict_types=1);
+
+namespace BotSubscription\Checkout\Webhooks;
+
+use BotSubscription\Checkout\Api\ApiException;
+use BotSubscription\Checkout\Checkout\AttemptService;
+use BotSubscription\Checkout\Checkout\CheckoutException;
+use BotSubscription\Checkout\Config\PluginConfiguration;
+use BotSubscription\Checkout\Storage\WebhookEventRepository;
+use BotSubscription\Checkout\Support\Logger;
+use Throwable;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+final class EventProcessor {
+	private const MAX_ATTEMPTS = 5;
+
+	public function __construct(
+		private readonly WebhookEventRepository $events,
+		private readonly AttemptService $attempts,
+		private readonly Logger $logger
+	) {
+	}
+
+	public function register(): void {
+		add_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $this, 'process' ) );
+	}
+
+	public function process( string $event_id ): void {
+		$event = $this->events->find( $event_id );
+
+		if ( null === $event || ! in_array( (string) $event['status'], array( 'accepted', 'retry' ), true ) ) {
+			return;
+		}
+
+		$event_type = (string) $event['event_type'];
+
+		if ( 'webhook.test' === $event_type ) {
+			$this->finish( $event_id, 'processed' );
+			return;
+		}
+
+		if ( ! in_array(
+			$event_type,
+			array(
+				'payment-request.completed',
+				'payment-request.failed',
+				'payment-request.cancelled',
+				'payment-request.expired',
+			),
+			true
+		) ) {
+			$this->finish( $event_id, 'ignored' );
+			return;
+		}
+
+		$payment_request_id = (string) ( $event['payment_request_id'] ?? '' );
+
+		if ( '' === $payment_request_id ) {
+			$this->finish( $event_id, 'ignored', 'MISSING_PAYMENT_REQUEST_ID' );
+			return;
+		}
+
+		try {
+			$this->attempts->reconcile_upstream_id( $payment_request_id );
+			$this->finish( $event_id, 'processed' );
+		} catch ( CheckoutException $exception ) {
+			if ( 'ATTEMPT_NOT_FOUND' === $exception->error_code() ) {
+				$this->finish( $event_id, 'ignored', 'ATTEMPT_NOT_FOUND' );
+				return;
+			}
+
+			$this->retry( $event, $exception->error_code() );
+		} catch ( ApiException $exception ) {
+			$this->retry( $event, $exception->error_code() );
+		} catch ( Throwable $exception ) {
+			$this->logger->debug( 'webhook_processing_failed', array( 'error_type' => get_class( $exception ) ) );
+			$this->retry( $event, 'PROCESSING_FAILED' );
+		}
+	}
+
+	private function retry( array $event, string $error_code ): void {
+		$attempt_count = (int) $event['attempt_count'] + 1;
+		$event_id      = (string) $event['event_id'];
+
+		if ( $attempt_count >= self::MAX_ATTEMPTS ) {
+			$this->finish( $event_id, 'failed', $error_code, $attempt_count );
+			return;
+		}
+
+		$delay = min( 3600, 30 * ( 2 ** ( $attempt_count - 1 ) ) );
+		$next  = gmdate( 'Y-m-d H:i:s', time() + $delay );
+
+		$this->events->update(
+			$event_id,
+			array(
+				'status'          => 'retry',
+				'attempt_count'   => $attempt_count,
+				'last_error_code' => $this->bounded_code( $error_code ),
+				'next_attempt_at' => $next,
+			)
+		);
+
+		wp_schedule_single_event(
+			time() + $delay,
+			PluginConfiguration::PROCESS_WEBHOOK_HOOK,
+			array( $event_id )
+		);
+	}
+
+	private function finish( string $event_id, string $status, ?string $error_code = null, ?int $attempt_count = null ): void {
+		$fields = array(
+			'status'          => $status,
+			'processed_at'    => gmdate( 'Y-m-d H:i:s' ),
+			'next_attempt_at' => null,
+			'last_error_code' => null === $error_code ? null : $this->bounded_code( $error_code ),
+		);
+
+		if ( null !== $attempt_count ) {
+			$fields['attempt_count'] = $attempt_count;
+		}
+
+		$this->events->update( $event_id, $fields );
+	}
+
+	private function bounded_code( string $code ): string {
+		$code = strtoupper( preg_replace( '/[^A-Za-z0-9_.-]/', '', $code ) ?? '' );
+
+		return '' !== $code ? substr( $code, 0, 64 ) : 'UNKNOWN_ERROR';
+	}
+}
