@@ -6,6 +6,8 @@ semantic version numbers; unreleased changes are collected under an
 
 ## Unreleased
 
+- Load the WordPress page list once for all account page selectors and keep child pages of the checkout available for assignment.
+
 ## 1.0.0
 
 - Automatically close a pending Stripe checkout that blocks a new plan purchase and retry once after confirmed cancellation.

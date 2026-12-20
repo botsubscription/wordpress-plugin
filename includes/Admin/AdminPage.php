@@ -304,9 +304,33 @@ final class AdminPage {
 		<?php
 	}
 
+	/** @return array<int, string> */
+	private function account_page_choices( int $checkout_id ): array {
+		$pages = get_pages(
+			array(
+				'post_status' => array( 'publish', 'draft', 'pending', 'private', 'future' ),
+			)
+		);
+
+		$choices      = array();
+		$child_depths = array();
+		foreach ( $pages as $page ) {
+			// Keep child pages selectable even when their parent is the checkout.
+			$depth                     = $child_depths[ $page->post_parent ] ?? 0;
+			$child_depths[ $page->ID ] = $depth + 1;
+			if ( $checkout_id === (int) $page->ID ) {
+				continue;
+			}
+			$title                = get_the_title( $page );
+			$choices[ $page->ID ] = str_repeat( '&nbsp;&nbsp;', $depth ) . ( '' === $title ? __( '(no title)', 'botsubscription' ) : $title );
+		}
+		return $choices;
+	}
+
 	private function account_pages_form( PortalPages $portal ): void {
-		$ids   = $portal->assigned();
-		$links = $portal->permalinks();
+		$ids     = $portal->assigned();
+		$links   = $portal->permalinks();
+		$choices = $this->account_page_choices( $ids['checkout'] );
 		?>
 		<h2 id="botsubscription-account-pages"><?php esc_html_e( 'Page assignments', 'botsubscription' ); ?></h2>
 		<p><?php esc_html_e( 'Select a different WordPress page for each section or publish the missing pages with a checkout block. Assigned pages keep their content. You can rename them and edit their permalinks in Pages.', 'botsubscription' ); ?></p>
@@ -318,20 +342,12 @@ final class AdminPage {
 					<tr>
 						<th scope="row"><label for="bs-page-<?php echo esc_attr( $slug ); ?>"><?php echo esc_html( $label ); ?></label></th>
 						<td>
-							<?php
-							wp_dropdown_pages(
-								array(
-									'id'                => esc_attr( 'bs-page-' . $slug ),
-									'name'              => esc_attr( 'account_pages[' . $slug . ']' ),
-									'selected'          => absint( $ids[ $slug ] ?? 0 ),
-									'exclude'           => absint( $ids['checkout'] ),
-									'post_status'       => array( 'publish', 'draft', 'pending', 'private', 'future' ),
-									'show_option_none'  => esc_html__( 'Use checkout page', 'botsubscription' ),
-									'option_none_value' => '0',
-									'show_if_empty'     => true,
-								)
-							);
-							?>
+							<select id="bs-page-<?php echo esc_attr( $slug ); ?>" name="account_pages[<?php echo esc_attr( $slug ); ?>]">
+								<option value="0"><?php esc_html_e( 'Use checkout page', 'botsubscription' ); ?></option>
+								<?php foreach ( $choices as $page_id => $title ) : ?>
+									<option value="<?php echo esc_attr( (string) $page_id ); ?>"<?php selected( $ids[ $slug ] ?? 0, $page_id ); ?>><?php echo esc_html( $title ); ?></option>
+								<?php endforeach; ?>
+							</select>
 							<?php if ( isset( $ids[ $slug ] ) ) : ?>
 								<a href="<?php echo esc_url( (string) get_edit_post_link( $ids[ $slug ], '' ) ); ?>"><?php esc_html_e( 'Edit', 'botsubscription' ); ?></a>
 								<?php if ( isset( $links[ $slug ] ) ) : ?>

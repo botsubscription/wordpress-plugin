@@ -30,7 +30,8 @@ monitored project-domain address and enable two-factor authentication.
 List only confirmed WordPress.org usernames in the Contributors field.
 
 Run [Plugin Check](https://wordpress.org/plugins/plugin-check/) on a clean
-installation of the ZIP. Inspect the Plugin Repo findings, including warnings.
+installation of the ZIP. Check General, Plugin Repo, Security, Performance
+and Accessibility. Review both errors and warnings in each category.
 Review the [readme](https://wordpress.org/plugins/developers/readme-validator/)
 and check service links, pricing, screenshots and compatibility claims.
 Supply setup instructions to the reviewers without embedding credentials.

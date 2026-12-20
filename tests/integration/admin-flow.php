@@ -721,10 +721,28 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	);
 	$notice_page = wp_insert_post( $notice_post );
 
+	$child_page = wp_insert_post(
+		array(
+			'post_type'   => 'page',
+			'post_title'  => 'History & receipts',
+			'post_status' => 'draft',
+			'post_parent' => $notice_page,
+		)
+	);
+
 	$notice_settings                     = $repaired;
 	$notice_settings['checkout_page_id'] = $notice_page;
+	$notice_settings['account_page_ids'] = array( 'payment-history' => $child_page );
 	( new OptionRepository() )->save( $notice_settings );
-	$warning_markup = $render_admin() . $render_admin( 'checkout' ) . $render_admin( 'pages' );
+	$page_reads   = did_filter( 'get_pages' );
+	$pages_markup = $render_admin( 'pages' );
+	$assert( 1 === did_filter( 'get_pages' ) - $page_reads, 'account page selectors share one page list' );
+	$assert( ! str_contains( $pages_markup, '<option value="' . $notice_page . '"' ), 'checkout cannot be assigned as an account page' );
+	$assert( 7 === substr_count( $pages_markup, '<option value="0">Use checkout page</option>' ), 'all account selectors offer the checkout fallback' );
+	$assert( 7 === preg_match_all( '/&nbsp;&nbsp;History &(?:amp|#0*38); receipts<\/option>/', $pages_markup ), 'nested drafts under checkout remain selectable with escaped titles' );
+	$assert( 1 === substr_count( $pages_markup, '<option value="' . $child_page . '" selected=' ), 'only the assigned section selects the draft' );
+	wp_delete_post( $child_page, true );
+	$warning_markup = $render_admin() . $render_admin( 'checkout' ) . $pages_markup;
 	$assert( str_contains( $warning_markup, 'Publish missing account pages' ), 'published checkout offers account page provisioning' );
 	$assert( 7 === substr_count( $warning_markup, 'account_pages[' ), 'each account section has its own page selector' );
 	$assert( str_contains( $warning_markup, 'Local testing mode' ), 'published local checkout must show local customer-login mode' );
