@@ -6,6 +6,19 @@ semantic version numbers; unreleased changes are collected under an
 
 ## Unreleased
 
+## 1.0.0
+
+- Automatically close a pending Stripe checkout that blocks a new plan purchase and retry once after confirmed cancellation.
+- Use `botsubscription` for the plugin folder and translations. Existing page assignments, settings, blocks and webhook paths are unchanged.
+- Require exact confirmation for sensitive administrator actions and validate website verification requests before processing them.
+- Delete expired and active local checkout cache entries in batches on opt-in uninstall.
+
+## 0.8.0
+
+- Explain how to sell Telegram and Discord memberships, connect a project and manage plans from the BotSubscription Dashboard.
+- Document external services, payment redirects, QR images and optional support reports in the WordPress listing.
+- Use WordPress language packs for translations and update the compatibility checks for WordPress 7.2.
+
 ## 0.7.1
 
 - Give payment providers more room, show the signed-in service clearly and make long lists of settlement currencies searchable.

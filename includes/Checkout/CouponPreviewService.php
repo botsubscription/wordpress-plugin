@@ -41,7 +41,7 @@ final class CouponPreviewService {
 			|| ! array_key_exists( 'applied_amount', $data )
 			|| ( null !== $data['applied_amount'] && ! self::decimal( $data['applied_amount'] ) )
 			|| ( $data['eligible'] && null === $data['applied_amount'] ) ) {
-			throw new CheckoutException( 'The coupon preview is unavailable.', 'INVALID_COUPON_RESPONSE', 502, null, $response->request_id() );
+			CheckoutException::reject_response( $response, 'The coupon preview is unavailable.', 'INVALID_COUPON_RESPONSE' );
 		}
 		return array(
 			'eligible'        => $data['eligible'],

@@ -30,18 +30,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 	<div class="botsubscription-checkout__frame">
 		<div class="botsubscription-checkout__heading">
 			<a class="botsubscription-checkout__back" data-checkout-back rel="noreferrer" hidden>
-				<span class="screen-reader-text"><?php esc_html_e( 'Back', 'botsubscription-checkout' ); ?></span>
+				<span class="screen-reader-text"><?php esc_html_e( 'Back', 'botsubscription' ); ?></span>
 			</a>
 			<h2 id="<?php echo esc_attr( $instance_id ); ?>-title" class="botsubscription-checkout__title<?php echo $attributes['show_title'] ? '' : ' screen-reader-text'; ?>">
-				<?php esc_html_e( 'Checkout', 'botsubscription-checkout' ); ?>
+				<?php esc_html_e( 'Checkout', 'botsubscription' ); ?>
 			</h2>
 		</div>
 
 		<div class="botsubscription-checkout__status" data-checkout-status role="status" aria-live="polite" aria-atomic="true">
 			<?php if ( $configured ) : ?>
-				<?php esc_html_e( 'Loading checkout…', 'botsubscription-checkout' ); ?>
+				<?php esc_html_e( 'Loading checkout…', 'botsubscription' ); ?>
 			<?php else : ?>
-				<?php esc_html_e( 'Checkout is not available because the site connection is incomplete.', 'botsubscription-checkout' ); ?>
+				<?php esc_html_e( 'Checkout is not available because the site connection is incomplete.', 'botsubscription' ); ?>
 			<?php endif; ?>
 		</div>
 

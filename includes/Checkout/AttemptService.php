@@ -86,7 +86,7 @@ final class AttemptService {
 					409,
 					attempt_id: $this->conflict_attempt_id( $existing, $existing['last_error_code'] )
 				);
-				return $this->open_purchase( $conflict, $input, $customer ) ?? throw $conflict;
+				return $this->open_purchase( $existing, $conflict->attempt_id(), $customer ) ?? throw $conflict;
 			}
 			return $this->public_view( $existing );
 		}
@@ -181,44 +181,63 @@ final class AttemptService {
 			}
 		}
 
-		try {
-			return $this->persist_attempt( $body, $input, $session_hash, $customer, $attempt_id, $plan_id, $merchant, 'plan', $timing );
-		} catch ( CheckoutException $exception ) {
-			return $this->open_purchase( $exception, $input, $customer ) ?? throw $exception;
-		}
+		return $this->persist_attempt( $body, $input, $session_hash, $customer, $attempt_id, $plan_id, $merchant, 'plan', $timing );
 	}
 
 	/**
-	 * Returns the buyer's open order when the API refuses a second order for the same plan.
+	 * Recheck an earlier payment only after a rejected purchase. A replay may
+	 * recover an identical order but cannot close a newer checkout.
 	 *
-	 * A buyer who leaves the provider page can still pay the original order, and it
-	 * cannot be replaced while it is open. Reuse requires identical checkout details
-	 * so the buyer is never sent to an order with a different price or provider.
-	 *
-	 * @param array<string, mixed> $input Public checkout input.
+	 * @param array<string, mixed> $record Rejected plan purchase.
 	 * @return array<string, mixed>|null
 	 */
-	private function open_purchase( CheckoutException $conflict, array $input, CustomerContext $customer ): ?array {
-		if ( 'PURCHASE_IN_PROGRESS' !== $conflict->error_code() || array_key_exists( 'replace_attempt_id', $input ) || '' === $conflict->attempt_id() ) {
+	private function open_purchase( array $record, string $prior_id, CustomerContext $customer, bool $fresh = false ): ?array {
+		if ( '' === $prior_id || ! empty( $record['replaces_attempt_id'] ) ) {
 			return null;
 		}
-		$prior       = $this->attempts->find( $conflict->attempt_id() );
-		$fingerprint = $prior['request_fingerprint'] ?? null;
+		$prior = $this->attempts->find( $prior_id );
 		if ( null === $prior || 'plan' !== $prior['request_type'] || empty( $prior['upstream_id'] )
-			|| ! is_string( $fingerprint ) || ! hash_equals( $fingerprint, $this->request_fingerprint( $input ) ) ) {
+			|| $record['project_id'] !== $prior['project_id'] || $record['plan_id'] !== $prior['plan_id']
+			|| $record['session_hash'] !== $prior['session_hash'] || $customer->customer_hash() !== $prior['customer_hash'] ) {
 			return null;
 		}
+
+		if ( Status::COMPLETED === $prior['status'] ) {
+			return $this->public_view( $prior );
+		}
+		if ( Status::is_terminal( $prior['status'] ) || 'MANUAL_RECONCILIATION_REQUIRED' === $prior['last_error_code']
+			|| $prior_id !== $this->conflict_attempt_id( $record, 'PURCHASE_IN_PROGRESS' ) ) {
+			return null;
+		}
+
 		try {
-			$view = $this->apply_response(
-				$prior,
-				$this->client->payment_request( (string) $prior['upstream_id'], $customer->token() ),
-				array( 'provider' => '' )
-			);
+			$upstream_id = $this->uuid( $prior['upstream_id'], 'INVALID_PAYMENT_REQUEST_ID' );
+			$response    = $this->client->payment_request( $upstream_id, $customer->token() );
+			$resource    = $response->data();
+			if ( ( $resource['payment_request_id'] ?? null ) !== $upstream_id || ! is_string( $resource['status'] ?? null )
+				|| ( 'pending' !== $resource['status'] && 'authorized' !== $resource['status'] && ! Status::is_terminal( $resource['status'] ) ) ) {
+				return null;
+			}
+			$view = $this->apply_response( $prior, $response, array( 'provider' => '' ) );
+			if ( Status::COMPLETED === $view['status'] ) {
+				return $view;
+			}
+			if ( 'pending' !== $resource['status'] || Status::ACTION_REQUIRED !== $view['status'] ) {
+				return null;
+			}
+			if ( $fresh && 'stripe' === ( $resource['provider'] ?? null ) && 'redirect' === $view['action']['type']
+				&& 'stripe' === ( $this->public_view( $prior )['action']['provider'] ?? null )
+				&& Status::ACTION_REQUIRED === $prior['status'] && 'redirect' === $prior['action_type']
+				&& true === apply_filters( 'botsubscription_checkout_hosted_actions', true ) ) {
+				return $this->close_pending_checkout( $prior, $customer );
+			}
 		} catch ( ApiException | CheckoutException ) {
 			return null;
 		}
-		$payable = Status::ACTION_REQUIRED === $view['status'] && 'none' !== $view['action']['type'];
-		return $payable || Status::COMPLETED === $view['status'] ? $view : null;
+
+		// Never redirect to an older price, currency, coupon or payment method.
+		$fingerprint = $prior['request_fingerprint'] ?? null;
+		return is_string( $fingerprint ) && hash_equals( $fingerprint, (string) $record['request_fingerprint'] ) ? $view : null;
 	}
 
 	/**
@@ -384,11 +403,30 @@ final class AttemptService {
 			$this->logger->debug( 'request_payload_expiry_schedule_failed', array( 'attempt_id' => $attempt_id ) );
 		}
 
+		// A checkout opened in another tab during creation must never become a cancellation target.
+		$prior_id = 'plan' === $request_type && ! isset( $input['replace_attempt_id'] )
+			? $this->conflict_attempt_id( $record, 'PURCHASE_IN_PROGRESS' )
+			: '';
 		$timing->start( 'payment' );
 		try {
 			$response = 'balance' === $request_type
 				? $this->client->create_balance_topup( $body, $idempotency_key, $customer->token() )
 				: $this->client->create_payment_request( $body, $idempotency_key, $customer->token() );
+			$timing->start( 'result' );
+			return $this->apply_response( $record, $response, $merchant );
+		} catch ( ApiException $exception ) {
+			if ( '' === $prior_id || 409 !== $exception->http_status() || 'PURCHASE_IN_PROGRESS' !== $exception->error_code() ) {
+				return $this->handle_creation_error( $record, $exception );
+			}
+			$prior = $this->open_purchase( $record, $prior_id, $customer, true );
+			if ( Status::CANCELLED !== ( $prior['status'] ?? null ) ) {
+				return $this->handle_creation_error( $record, $exception, $prior );
+			}
+		}
+
+		// Retry the same submission once. Polling, replay and a second refusal cannot start another cancellation.
+		try {
+			$response = $this->client->create_payment_request( $body, $idempotency_key, $customer->token() );
 			$timing->start( 'result' );
 			return $this->apply_response( $record, $response, $merchant );
 		} catch ( ApiException $exception ) {
@@ -449,40 +487,29 @@ final class AttemptService {
 	}
 
 	/**
-	 * @return array<string, mixed>
+	 * @param array<string, mixed> $prior Customer-owned unpaid Stripe checkout.
+	 * @return array<string, mixed>|null
 	 */
-	public function cancel( string $attempt_id, string $session_hash, CustomerContext $customer ): array {
-		$attempt_id = $this->uuid( $attempt_id, 'INVALID_ATTEMPT_ID' );
-		$record     = $this->attempts->find( $attempt_id );
-		if ( null === $record ) {
-			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
+	private function close_pending_checkout( array $prior, CustomerContext $customer ): ?array {
+		$upstream_id = $prior['upstream_id'];
+		try {
+			$response = $this->client->cancel_payment_request( $upstream_id, $customer->token(), $prior['attempt_id'] );
+		} catch ( ApiException $exception ) {
+			if ( 409 !== $exception->http_status() || 'CONFLICT' !== $exception->error_code() ) {
+				throw $exception;
+			}
+			// A refused cancellation may be a concurrent capture. It never authorizes another purchase.
+			$response = $this->client->payment_request( $upstream_id, $customer->token() );
+			$view     = $this->apply_response( $prior, $response, array( 'provider' => '' ) );
+			return Status::COMPLETED === $view['status'] ? $view : null;
 		}
-		$this->assert_session( $record, $session_hash );
-		$this->assert_customer( $record, $customer->customer_hash() );
-		if ( ! hash_equals( $this->options->project_id(), (string) $record['project_id'] ) ) {
-			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
-		}
-		if ( Status::is_terminal( (string) $record['status'] ) ) {
-			return $this->public_view( $record );
-		}
-		$view = $this->public_view( $record );
-		if ( ! $view['can_cancel'] ) {
-			throw new CheckoutException( 'This payment cannot be cancelled here.', 'PAYMENT_CANCELLATION_UNAVAILABLE', 409 );
-		}
-		$upstream_id = $this->uuid( $record['upstream_id'] ?? null, 'PAYMENT_CANCELLATION_UNAVAILABLE' );
-		$this->client->cancel_payment_request( $upstream_id, $customer->token() );
-		$response = $this->client->payment_request( $upstream_id, $customer->token() );
+
 		$resource = $response->data();
-		if ( ! is_array( $resource ) || ( $resource['payment_request_id'] ?? null ) !== $upstream_id ) {
-			throw new CheckoutException( 'BotSubscription returned a different payment request.', 'PAYMENT_REQUEST_MISMATCH', 502 );
+		if ( 200 !== $response->status() || ( $resource['payment_request_id'] ?? null ) !== $upstream_id
+			|| ! in_array( $resource['status'] ?? null, array( 'cancelled', 'completed' ), true ) ) {
+			return null;
 		}
-		if ( ! is_string( $resource['status'] ?? null ) || ! in_array( $resource['status'], array( 'pending', 'authorized', 'completed', 'failed', 'cancelled', 'expired' ), true ) ) {
-			throw new CheckoutException( 'BotSubscription returned an invalid checkout status.', 'INVALID_CHECKOUT_RESPONSE', 502 );
-		}
-		if ( ! Status::is_terminal( $resource['status'] ) ) {
-			throw new CheckoutException( 'Payment cancellation has not been confirmed. Check its status before trying again.', 'PAYMENT_CANCELLATION_UNCONFIRMED', 409 );
-		}
-		return $this->apply_response( $record, $response, array( 'provider' => '' ) );
+		return $this->apply_response( $prior, $response, array( 'provider' => '' ) );
 	}
 
 	/**
@@ -665,9 +692,6 @@ final class AttemptService {
 		}
 
 		$action = $this->action( $resource, $merchant, (string) $record['merchant_account_id'], (string) $record['attempt_id'] );
-		if ( 'authorized' === ( $resource['status'] ?? null ) && 'paypal' === ( $resource['provider'] ?? null ) ) {
-			$action = array( 'type' => 'none' );
-		}
 		// Pending status reads omit the hosted URL supplied at creation.
 		if ( null !== $existing_upstream_id && 'pending' === ( $resource['status'] ?? null )
 			&& 'none' === $action['type'] && ! array_key_exists( 'payment_url', $resource )
@@ -734,10 +758,11 @@ final class AttemptService {
 	}
 
 	/**
-	 * @param array<string, mixed> $record Local record.
+	 * @param array<string, mixed>      $record Local record.
+	 * @param array<string, mixed>|null $existing_purchase Earlier payment confirmed by the service.
 	 * @return array<string, mixed>
 	 */
-	private function handle_creation_error( array $record, ApiException $exception ): array {
+	private function handle_creation_error( array $record, ApiException $exception, ?array $existing_purchase = null ): array {
 		$error_code = 401 === $exception->http_status() ? 'AUTHENTICATION_REQUIRED' : $exception->error_code();
 		$retryable  = 0 === $exception->http_status()
 			|| 408 === $exception->http_status()
@@ -764,6 +789,10 @@ final class AttemptService {
 			$this->clear_request_expiry( (string) $record['attempt_id'] );
 		}
 
+		if ( null !== $existing_purchase ) {
+			return $existing_purchase;
+		}
+
 		if ( 'AUTHENTICATION_REQUIRED' === $error_code ) {
 			$this->auth->invalidate( (string) $record['session_hash'] );
 		}
@@ -776,6 +805,7 @@ final class AttemptService {
 			return $view;
 		}
 
+		// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The REST controller maps the exception to a customer-safe message and typed response fields.
 		throw new CheckoutException(
 			$exception->getMessage(),
 			$error_code,
@@ -784,6 +814,7 @@ final class AttemptService {
 			$exception->request_id(),
 			$this->conflict_attempt_id( $record, $error_code )
 		);
+		// phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
 	}
 
 	/**
@@ -814,6 +845,10 @@ final class AttemptService {
 		}
 
 		$provider = $this->key( $payment_request['provider'] ?? ( $merchant['provider'] ?? null ) );
+
+		if ( 'authorized' === $status ) {
+			return array( 'type' => 'none' );
+		}
 
 		if ( 'paddle' === $provider ) {
 			$transaction = $this->identifier( $payment_request['provider_payment_id'] ?? ( $payment_request['_ptxn'] ?? null ) );
@@ -897,7 +932,6 @@ final class AttemptService {
 	private function public_view( array $record ): array {
 		$action                = array( 'type' => 'none' );
 		$manual_reconciliation = 'MANUAL_RECONCILIATION_REQUIRED' === (string) ( $record['last_error_code'] ?? '' );
-		$hosted_actions        = true === apply_filters( 'botsubscription_checkout_hosted_actions', false );
 
 		if ( ! empty( $record['action_payload'] ) && ! Status::is_terminal( (string) $record['status'] ) ) {
 			try {
@@ -924,14 +958,11 @@ final class AttemptService {
 				? null
 				: min( HOUR_IN_SECONDS, max( 1, $this->poll_wait( $record ) ?? PollingPolicy::next_delay( (int) $record['poll_count'] ) ) ),
 			'stale'           => ! empty( $record['last_error_code'] ) && ! empty( $record['next_poll_at'] ),
-			'can_cancel'      => $hosted_actions && ! Status::is_terminal( (string) $record['status'] ) && 'redirect' === $action['type']
-				&& is_string( $record['upstream_id'] ?? null )
-				&& 1 === preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $record['upstream_id'] ),
 		);
 		// Catalog identifiers let the browser label the payment from its own bootstrap data.
 		$view['merchant_account_id'] = empty( $record['merchant_account_id'] ) ? null : (string) $record['merchant_account_id'];
 
-		if ( ! $hosted_actions && ! $manual_reconciliation
+		if ( ! $manual_reconciliation
 			&& Status::ACTION_REQUIRED === $view['status'] && 'redirect' === $action['type']
 			&& 'paypal' === ( $action['provider'] ?? null ) && ! empty( $record['upstream_id'] ) ) {
 			if ( 'balance' === $view['request_type'] ) {
@@ -991,6 +1022,7 @@ final class AttemptService {
 
 	private function uuid( mixed $value, string $error_code ): string {
 		if ( ! is_string( $value ) || 1 !== preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $value ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The caller supplies a constant validation code.
 			throw new CheckoutException( 'A checkout identifier is invalid.', $error_code, 422 );
 		}
 
@@ -1081,13 +1113,16 @@ final class AttemptService {
 	 */
 	private function assert_replay( array $record, array $input, string $request_type = 'plan' ): void {
 		if ( ( $record['request_type'] ?? 'plan' ) !== $request_type ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The attempt ID identifies the original payment for recovery.
 			throw new CheckoutException( 'Checkout details differ from the original attempt.', 'IDEMPOTENCY_CONFLICT', 409, null, '', (string) $record['attempt_id'] );
 		}
 		$fingerprint = $record['request_fingerprint'] ?? null;
 		if ( ! is_string( $fingerprint ) || '' === $fingerprint ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The attempt ID identifies the original payment for recovery.
 			throw new CheckoutException( 'This checkout must be recovered through its existing status.', 'REPLAY_UNVERIFIABLE', 409, null, '', (string) $record['attempt_id'] );
 		}
 		if ( ! hash_equals( $fingerprint, $this->request_fingerprint( $input, $request_type ) ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The attempt ID identifies the original payment for recovery.
 			throw new CheckoutException( 'Checkout details differ from the original attempt.', 'IDEMPOTENCY_CONFLICT', 409, null, '', (string) $record['attempt_id'] );
 		}
 	}

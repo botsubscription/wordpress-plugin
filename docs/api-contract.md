@@ -399,6 +399,15 @@ the original body and idempotency key.
 
 ### Status
 
+`POST /v2/projects/:project_id/payment-requests/:payment_request_id/cancel`
+uses the owning customer token and full idempotent replay. A provider must
+support closing a pending session or synchronously voiding an authorized hold.
+WordPress sends no automatic transport retries for cancellation.
+Success returns the cancelled resource (HTTP 200). On HTTP 409 `CONFLICT`,
+the API reports a status in `error.details[0].status`. WordPress uses a
+customer-authenticated GET of the full payment as the authoritative result.
+See [hosted checkout recovery](checkout-resume-contract.md) for conflict handling.
+
 `GET /v2/projects/:project_id/payment-requests/:payment_request_id` requires
 authentication and returns the local project payment request. An unrestricted
 project key may read any request in its own project and is the WordPress

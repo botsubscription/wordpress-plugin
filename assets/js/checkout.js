@@ -291,7 +291,7 @@
 		target.replaceChildren(notice);
 	}
 
-	function confirmMethod(panel, trigger, title, description, label, proceed) {
+	function confirmAction(panel, trigger, title, description, label, proceed) {
 		var dialog = document.createElement('dialog');
 		if (typeof dialog.showModal !== 'function') {
 			if (window.confirm(description)) { return proceed(); }
@@ -355,8 +355,6 @@
 		this.retryTimer = null;
 		this.statusRefreshTimer = null;
 		this.refreshInFlight = false;
-		this.attemptActionInFlight = false;
-		this.attemptActionRetryAt = 0;
 		this.nextRefreshAt = 0;
 		this.viewGeneration = 0;
 	}
@@ -2140,7 +2138,7 @@
 				remove.disabled = removalBlocked;
 				remove.setAttribute('aria-label', config.messages.removeMethod + ': ' + item.label);
 				remove.addEventListener('click', function () {
-					return confirmMethod(panel, remove, config.messages.removeMethod, config.messages.removeMethodWarning, config.messages.removeMethod, function () {
+					return confirmAction(panel, remove, config.messages.removeMethod, config.messages.removeMethodWarning, config.messages.removeMethod, function () {
 						return run('remove', { payment_method_id: item.id });
 					});
 				});
@@ -2203,7 +2201,7 @@
 		setup.addEventListener('click', function () {
 			if (setup.disabled || !eligible.length) { return; }
 			var merchantId = merchant.selected();
-			return confirmMethod(panel, setup, config.messages.saveMethod, config.messages.saveMethodConsent, config.messages.confirmSetup, function () {
+			return confirmAction(panel, setup, config.messages.saveMethod, config.messages.saveMethodConsent, config.messages.confirmSetup, function () {
 				if (merchant.selected() === merchantId) { return run('setup', { merchant_account_id: merchantId }); }
 			});
 		});
@@ -2655,63 +2653,10 @@
 
 		if (this.attempt.poll_after === null) {
 			this.statusNode.textContent = config.messages.pollingPaused;
-			if (!confirming) {
-				this.renderCancel();
-			}
-			this.renderStatusRefresh();
-			return;
-		}
-
-		this.schedulePoll(this.attempt.poll_after || 3);
-		if (!confirming) {
-			this.renderCancel();
+		} else {
+			this.schedulePoll(this.attempt.poll_after || 3);
 		}
 		this.renderStatusRefresh();
-	};
-
-	Checkout.prototype.renderCancel = function () {
-		var attempt = this.attempt;
-		if (!attempt || !validAttemptId(attempt.attempt_id) || attempt.can_cancel !== true || machine.isTerminal(machine.fromAttempt(attempt)) || !attempt.action || attempt.action.type !== 'redirect') { return; }
-		this.renderAttemptAction('cancel', config.messages.cancelPayment, config.messages.cancelPaymentFailed);
-	};
-
-	Checkout.prototype.renderAttemptAction = function (operation, label, errorMessage) {
-		var attempt = this.attempt;
-		var button = text('button', label, 'botsubscription-checkout__button wp-element-button');
-		button.type = 'button';
-		button.setAttribute('data-checkout-' + operation, 'true');
-		var control = this.readControl(button);
-		control.defer({ retryAfter: Math.max(0, (this.attemptActionRetryAt - Date.now()) / 1000) });
-		control.end();
-		var generation = this.viewGeneration;
-		button.addEventListener('click', async function () {
-			if (this.refreshInFlight || this.attemptActionInFlight || this.attempt !== attempt || !control.begin()) { return; }
-			if (operation === 'cancel' && !window.confirm(config.messages.cancelPaymentWarning)) { control.end(); return; }
-			this.attemptActionInFlight = true;
-			this.stopPolling(false);
-			try {
-				var payload = await this.request('/attempts/' + encodeURIComponent(attempt.attempt_id) + '/' + operation, { method: 'POST', body: operation === 'cancel' ? '{"confirmed":true}' : '{}' });
-				if (generation !== this.viewGeneration || !document.documentElement.contains(this.root)) { return; }
-				var data = payload && payload.data;
-				if (!validAttemptView(data, attempt.attempt_id)) { throw new Error(errorMessage); }
-				this.attempt = data;
-				this.attemptActionInFlight = false;
-				this.nextRefreshAt = Date.now() + (data.poll_after || 5) * 1000;
-				this.attemptActionRetryAt = this.nextRefreshAt;
-				this.renderAttempt();
-			} catch (error) {
-				if (generation !== this.viewGeneration || !document.documentElement.contains(this.root)) { return; }
-				var retry = Number.isFinite(error.retryAfter) ? Math.min(3600, Math.max(1, error.retryAfter)) : 5;
-				this.attemptActionRetryAt = Date.now() + retry * 1000;
-				control.defer({ retryAfter: retry });
-				this.statusNode.textContent = errorMessage + ' ' + failureText(error);
-				if (this.attempt.poll_after !== null) { this.schedulePoll(retry); }
-			} finally {
-				this.attemptActionInFlight = false;
-				if (generation === this.viewGeneration) { control.end(); }
-			}
-		}.bind(this));
-		this.paymentContent().appendChild(button);
 	};
 
 	Checkout.prototype.renderStatusRefresh = function () {
@@ -2741,7 +2686,7 @@
 		}.bind(this);
 		tick();
 		button.addEventListener('click', function () {
-			if (button !== this.refreshButton || button.disabled || this.refreshInFlight || this.attemptActionInFlight || Date.now() < this.nextRefreshAt) { return; }
+			if (button !== this.refreshButton || button.disabled || this.refreshInFlight || Date.now() < this.nextRefreshAt) { return; }
 			this.pollStartedAt = 0;
 			this.refreshAttempt(this.attempt.attempt_id, true);
 		}.bind(this));
@@ -2932,7 +2877,7 @@
 	};
 
 	Checkout.prototype.refreshAttempt = async function (attemptId, manual) {
-		if (!validAttemptId(attemptId) || this.refreshInFlight || this.attemptActionInFlight) {
+		if (!validAttemptId(attemptId) || this.refreshInFlight) {
 			return;
 		}
 		this.refreshInFlight = true;

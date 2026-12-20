@@ -83,6 +83,7 @@ final class SecretProtector {
 
 			return $this->decrypt_openssl( $encoded, $key );
 		} catch ( Throwable $exception ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The previous exception preserves the failure chain and is never rendered.
 			throw new RuntimeException( 'The stored secret could not be decrypted.', 0, $exception );
 		} finally {
 			$this->clear( $key );

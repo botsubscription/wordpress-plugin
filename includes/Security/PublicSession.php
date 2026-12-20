@@ -65,13 +65,14 @@ final class PublicSession {
 	}
 
 	public function current(): ?string {
-		if ( ! isset( $_COOKIE[ self::COOKIE_NAME ] ) ) {
+		if ( ! is_string( $_COOKIE[ self::COOKIE_NAME ] ?? null ) ) {
 			return null;
 		}
 
-		$token = (string) wp_unslash( $_COOKIE[ self::COOKIE_NAME ] );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Reject invalid tokens without normalizing them into valid session IDs.
+		$token = wp_unslash( $_COOKIE[ self::COOKIE_NAME ] );
 
-		return 1 === preg_match( '/^[A-Za-z0-9_-]{43}$/', $token ) ? $token : null;
+		return 1 === preg_match( '/^[A-Za-z0-9_-]{43}$/D', $token ) ? $token : null;
 	}
 
 	public function hash( string $token ): string {

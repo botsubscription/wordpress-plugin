@@ -45,9 +45,9 @@ final class LoginReadiness {
 			}
 		}
 		$message = match ( $code ) {
-			'LOGIN_RETURN_URL_UNAVAILABLE' => __( 'Customer login is unavailable because the checkout return page is not configured with a supported URL. Ask the site administrator to publish a checkout page with HTTPS.', 'botsubscription-checkout' ),
-			'LOGIN_INITIALIZATION_REJECTED' => __( 'Login is paused because the service rejected this site’s configuration. Try again when the button becomes available.', 'botsubscription-checkout' ),
-			'LOCAL_HTTP_UNVERIFIED' => __( 'Local testing: this checkout uses HTTP. Login will work only if the login service explicitly permits this local return URL; otherwise use a working HTTPS checkout address.', 'botsubscription-checkout' ),
+			'LOGIN_RETURN_URL_UNAVAILABLE' => __( 'Customer login is unavailable because the checkout return page is not configured with a supported URL. Ask the site administrator to publish a checkout page with HTTPS.', 'botsubscription' ),
+			'LOGIN_INITIALIZATION_REJECTED' => __( 'Login is paused because the service rejected this site’s configuration. Try again when the button becomes available.', 'botsubscription' ),
+			'LOCAL_HTTP_UNVERIFIED' => __( 'Local testing: this checkout uses HTTP. Login will work only if the login service explicitly permits this local return URL; otherwise use a working HTTPS checkout address.', 'botsubscription' ),
 			default => '',
 		};
 		return array(

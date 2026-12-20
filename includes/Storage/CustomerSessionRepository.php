@@ -17,6 +17,7 @@ final class CustomerSessionRepository {
 	public function find( string $session_hash ): ?array {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Revocation must take effect on the next request without a cache delay.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
 				'SELECT * FROM %i WHERE session_hash = %s LIMIT 1',
@@ -50,7 +51,8 @@ final class CustomerSessionRepository {
 	): void {
 		global $wpdb;
 
-		$now      = gmdate( 'Y-m-d H:i:s' );
+		$now = gmdate( 'Y-m-d H:i:s' );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Replace the encrypted session atomically without copying it to an object cache.
 		$replaced = $wpdb->replace(
 			Schema::customer_sessions_table(),
 			array(
@@ -74,6 +76,7 @@ final class CustomerSessionRepository {
 	public function delete( string $session_hash ): void {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Revocation must remove the stored session immediately.
 		$wpdb->delete(
 			Schema::customer_sessions_table(),
 			array( 'session_hash' => $session_hash ),
@@ -84,6 +87,7 @@ final class CustomerSessionRepository {
 	public function delete_all(): int {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Disconnect invalidates every session for this site in one operation.
 		$deleted = $wpdb->query( $wpdb->prepare( 'DELETE FROM %i', Schema::customer_sessions_table() ) );
 
 		return false === $deleted ? 0 : (int) $deleted;
@@ -92,6 +96,7 @@ final class CustomerSessionRepository {
 	public function delete_expired(): int {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove expired credentials against the current UTC cutoff.
 		$deleted = $wpdb->query(
 			$wpdb->prepare(
 				'DELETE FROM %i WHERE expires_at <= %s',

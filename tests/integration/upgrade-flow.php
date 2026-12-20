@@ -48,7 +48,7 @@ if ( 'verify' === $operation ) {
 	$fixture = get_option( 'botsubscription_checkout_upgrade_fixture' );
 	$record  = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', $attempts_table, $fixture['record']['attempt_id'] ?? '' ), ARRAY_A );
 
-	if ( ! is_plugin_active( 'botsubscription-checkout/botsubscription-checkout.php' )
+	if ( ! is_plugin_active( 'botsubscription/botsubscription.php' )
 		|| '6' !== get_option( $version_option )
 		|| $count <= 0
 		|| (int) ( $fixture['count'] ?? 0 ) !== $count

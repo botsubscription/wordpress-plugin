@@ -17,7 +17,7 @@ $assert = static function ( bool $condition, string $name ) use ( &$checks ): vo
 	$checks[] = $name;
 };
 
-$assert( ! is_plugin_active( 'botsubscription-checkout/botsubscription-checkout.php' ), 'plugin deactivated' );
+$assert( ! is_plugin_active( 'botsubscription/botsubscription.php' ), 'plugin deactivated' );
 $assert( false === wp_next_scheduled( 'botsubscription_checkout_cleanup' ), 'cleanup schedule removed' );
 $assert( false === wp_next_scheduled( 'botsubscription_checkout_reconcile' ), 'reconciliation schedule removed' );
 $assert( false === wp_next_scheduled( 'botsubscription_checkout_repair_webhook' ), 'webhook repair schedule removed' );
@@ -35,6 +35,24 @@ $assert(
 	$customer_sessions_table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $customer_sessions_table ) ) ),
 	'customer-session table preserved on deactivation'
 );
+
+define( 'BOTSUBSCRIPTION_CHECKOUT_FILE', WP_PLUGIN_DIR . '/other-copy/botsubscription.php' );
+require WP_PLUGIN_DIR . '/botsubscription/botsubscription.php';
+$assert( ! defined( 'BOTSUBSCRIPTION_CHECKOUT_VERSION' ), 'second copy does not bootstrap' );
+add_filter(
+	'wp_die_handler',
+	static function (): Closure {
+		return static function (): never {
+			throw new RuntimeException( 'duplicate blocked' );
+		};
+	}
+);
+try {
+	do_action( 'activate_' . plugin_basename( WP_PLUGIN_DIR . '/botsubscription/botsubscription.php' ), false );
+	$assert( false, 'activation should stop when another copy is active' );
+} catch ( RuntimeException $exception ) {
+	$assert( 'duplicate blocked' === $exception->getMessage(), 'second copy cannot activate' );
+}
 
 fwrite(
 	STDOUT,

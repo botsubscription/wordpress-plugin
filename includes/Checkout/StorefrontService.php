@@ -38,7 +38,7 @@ final class StorefrontService {
 		$data     = $response->data();
 		$mode     = is_array( $data ) ? ( $data['environment'] ?? null ) : null;
 		if ( ! in_array( $mode, array( 'sandbox', 'production' ), true ) ) {
-			throw new CheckoutException( 'Invalid payment environment.', 'INVALID_PAYMENT_ENVIRONMENT', 502, null, $response->request_id() );
+			CheckoutException::reject_response( $response, 'Invalid payment environment.', 'INVALID_PAYMENT_ENVIRONMENT' );
 		}
 		return $mode;
 	}
@@ -116,7 +116,7 @@ final class StorefrontService {
 			}
 
 			try {
-				$page  = $this->extract_list( $response, 'plans' );
+				$page  = $this->extract_list( $response );
 				$total = $this->extract_total( $response, $offset + count( $page ) );
 
 				if ( 0 === $offset ) {
@@ -133,6 +133,7 @@ final class StorefrontService {
 					$all[] = $plan;
 				}
 			} catch ( CheckoutException $exception ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the API request ID when propagating the validation failure.
 				throw $this->with_request_id( $exception, $response );
 			}
 
@@ -141,7 +142,7 @@ final class StorefrontService {
 		} while ( count( $page ) === $limit && $offset < $total && $iterations < 10 );
 
 		if ( $offset < $total ) {
-			throw new CheckoutException( 'The plan catalog is too large to load safely.', 'CATALOG_LIMIT_EXCEEDED', 502, null, $response->request_id() );
+			CheckoutException::reject_response( $response, 'The plan catalog is too large to load safely.', 'CATALOG_LIMIT_EXCEEDED' );
 		}
 
 		return array( $all, $auth_restricted_total );
@@ -167,6 +168,7 @@ final class StorefrontService {
 			}
 			return MerchantRequirements::project( $data );
 		} catch ( CheckoutException $exception ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the API request ID when propagating the validation failure.
 			throw $this->with_request_id( $exception, $response );
 		}
 	}
@@ -203,6 +205,7 @@ final class StorefrontService {
 				}
 			}
 		} catch ( CheckoutException $exception ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the API request ID when propagating the validation failure.
 			throw $this->with_request_id( $exception, $response );
 		}
 
@@ -295,22 +298,22 @@ final class StorefrontService {
 	/**
 	 * @return list<array<string, mixed>>
 	 */
-	private function extract_list( ApiResponse $response, string $resource_label ): array {
+	private function extract_list( ApiResponse $response ): array {
 		$data = $response->data();
 
 		if ( is_array( $data ) && array_is_list( $data ) ) {
-			return $this->array_items( $data, $resource_label );
+			return $this->array_items( $data, 'plans' );
 		}
 
 		if ( is_array( $data ) ) {
 			foreach ( array( 'data', 'items', 'accounts' ) as $key ) {
 				if ( isset( $data[ $key ] ) && is_array( $data[ $key ] ) && array_is_list( $data[ $key ] ) ) {
-					return $this->array_items( $data[ $key ], $resource_label );
+					return $this->array_items( $data[ $key ], 'plans' );
 				}
 			}
 		}
 
-		throw new CheckoutException( 'BotSubscription returned an invalid ' . $resource_label . ' response.', 'INVALID_' . strtoupper( str_replace( ' ', '_', $resource_label ) ) . '_RESPONSE', 502 );
+		throw new CheckoutException( 'BotSubscription returned an invalid plans response.', 'INVALID_PLANS_RESPONSE', 502 );
 	}
 
 	/**
@@ -320,7 +323,10 @@ final class StorefrontService {
 	private function array_items( array $items, string $resource_label ): array {
 		foreach ( $items as $item ) {
 			if ( ! is_array( $item ) ) {
-				throw new CheckoutException( 'BotSubscription returned an invalid ' . $resource_label . ' item.', 'INVALID_' . strtoupper( str_replace( ' ', '_', $resource_label ) ) . '_ITEM', 502 );
+				if ( 'plans' === $resource_label ) {
+					throw new CheckoutException( 'BotSubscription returned an invalid plans item.', 'INVALID_PLANS_ITEM', 502 );
+				}
+				throw new CheckoutException( 'BotSubscription returned an invalid merchant accounts item.', 'INVALID_MERCHANT_ACCOUNTS_ITEM', 502 );
 			}
 		}
 

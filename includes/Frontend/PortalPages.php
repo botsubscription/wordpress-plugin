@@ -17,13 +17,13 @@ final class PortalPages {
 	/** @return array<string, string> */
 	public static function sections(): array {
 		return array(
-			'memberships'      => __( 'Memberships', 'botsubscription-checkout' ),
-			'payment-methods'  => __( 'Payment methods', 'botsubscription-checkout' ),
-			'payment-history'  => __( 'Payment history', 'botsubscription-checkout' ),
-			'documents'        => __( 'Documents', 'botsubscription-checkout' ),
-			'billing'          => __( 'Billing details', 'botsubscription-checkout' ),
-			'balance'          => __( 'Balance', 'botsubscription-checkout' ),
-			'balance-activity' => __( 'Balance activity', 'botsubscription-checkout' ),
+			'memberships'      => __( 'Memberships', 'botsubscription' ),
+			'payment-methods'  => __( 'Payment methods', 'botsubscription' ),
+			'payment-history'  => __( 'Payment history', 'botsubscription' ),
+			'documents'        => __( 'Documents', 'botsubscription' ),
+			'billing'          => __( 'Billing details', 'botsubscription' ),
+			'balance'          => __( 'Balance', 'botsubscription' ),
+			'balance-activity' => __( 'Balance activity', 'botsubscription' ),
 		);
 	}
 

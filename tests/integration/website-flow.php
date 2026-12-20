@@ -107,6 +107,10 @@ $filter          = static function ( $preempt, $args, $url ) use ( &$state, &$fa
 	);
 };
 add_filter( 'pre_http_request', $filter, 10, 3 );
+$pasted = $controller->run( 'status', $operation, " $project\n", "\t$key " );
+$check( 'propose' === $pasted['next'] && 0 === $writes, 'pasted credentials tolerate surrounding whitespace' );
+$check( $controller->run( 'status', $operation, $project, $key . ' invalid' )['error'], 'internal whitespace in credentials is rejected' );
+
 $run                            = static fn( $step, $confirm = false, $replace_host = '', $op = null ) => $controller->run( $step, $op ?? $operation, $project, $key, $confirm, $replace_host );
 $check( 'propose' === $run( 'status' )['next'] && 0 === $writes, 'status cannot mutate' );
 $state['hostname']              = 'another.example.org';
@@ -257,8 +261,12 @@ $check( hash_hmac( 'sha256', $nonce, $secret ) === $proof->signature( $host, $no
 $_SERVER['HTTPS']          = 'on';
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_SERVER['HTTP_HOST']      = $host;
-$_SERVER['REQUEST_URI']    = WebsiteProof::PATH . '?nonce=' . $nonce . '&ts=1';
-$_GET['nonce']             = $nonce;
+$_SERVER['REQUEST_URI']    = WebsiteProof::PATH . '/?nonce=' . $nonce;
+$proof->serve();
+$_SERVER['REQUEST_URI'] = WebsiteProof::PATH . '%20?nonce=' . $nonce;
+$proof->serve();
+$_SERVER['REQUEST_URI'] = WebsiteProof::PATH . '?nonce=' . $nonce . '&ts=1';
+$_GET['nonce']          = $nonce;
 ob_start();
 add_action(
 	'shutdown',

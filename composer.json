@@ -1,6 +1,6 @@
 {
   "name": "botsubscription/checkout",
-  "version": "0.7.1",
+  "version": "1.0.0",
   "description": "BotSubscription integration for WordPress, including native checkout.",
   "type": "wordpress-plugin",
   "license": "GPL-2.0-or-later",

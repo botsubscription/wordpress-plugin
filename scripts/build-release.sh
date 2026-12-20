@@ -3,12 +3,12 @@
 set -euo pipefail
 
 root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-version=$(sed -n "s/^define( 'BOTSUBSCRIPTION_CHECKOUT_VERSION', '\([^']*\)' );$/\1/p" "${root_dir}/botsubscription-checkout.php")
+version=$(sed -n "s/^define( 'BOTSUBSCRIPTION_CHECKOUT_VERSION', '\([^']*\)' );$/\1/p" "${root_dir}/botsubscription.php")
 source_date_epoch=${SOURCE_DATE_EPOCH:-1783641600}
 build_dir="${root_dir}/build"
 stage_dir="${build_dir}/stage"
-plugin_dir="${stage_dir}/botsubscription-checkout"
-archive="${build_dir}/botsubscription-checkout-${version}.zip"
+plugin_dir="${stage_dir}/botsubscription"
+archive="${build_dir}/botsubscription-${version}.zip"
 
 if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
 	printf '%s\n' 'Unable to read a valid plugin version.' >&2
@@ -46,7 +46,7 @@ find "${plugin_dir}" -exec touch -d "@${source_date_epoch}" {} +
 
 (
 	cd "${stage_dir}"
-	find botsubscription-checkout -type f -print | LC_ALL=C sort > files.txt
+	find botsubscription -type f -print | LC_ALL=C sort > files.txt
 	zip -X -q plugin.zip -@ < files.txt
 	unzip -Z1 plugin.zip > archive.txt
 	cmp files.txt archive.txt

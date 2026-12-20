@@ -208,7 +208,7 @@ final class ConnectionController {
 
 		$result = wp_insert_post(
 			array(
-				'post_title'   => __( 'Checkout', 'botsubscription-checkout' ),
+				'post_title'   => __( 'Checkout', 'botsubscription' ),
 				'post_content' => '<!-- wp:botsubscription/checkout /-->',
 				'post_status'  => 'draft',
 				'post_type'    => 'page',
@@ -272,14 +272,6 @@ final class ConnectionController {
 	public function remove_credentials(): void {
 		$this->authorize( self::REMOVE_CREDENTIALS_ACTION );
 
-		$confirmed = isset( $_POST['confirm_remove_credentials'] )
-			? sanitize_key( wp_unslash( $_POST['confirm_remove_credentials'] ) )
-			: '';
-
-		if ( '1' !== $confirmed ) {
-			$this->redirect( 'credential_removal_confirmation_required' );
-		}
-
 		$settings = $this->options->all();
 
 		if ( '' !== (string) $settings['webhook_id'] ) {
@@ -318,10 +310,13 @@ final class ConnectionController {
 
 	private function authorize( string $action ): void {
 		if ( ! current_user_can( PluginConfiguration::ADMIN_CAPABILITY ) ) {
-			wp_die( esc_html__( 'You are not allowed to manage BotSubscription.', 'botsubscription-checkout' ) );
+			wp_die( esc_html__( 'You are not allowed to manage BotSubscription.', 'botsubscription' ) );
 		}
 
 		check_admin_referer( $action );
+		if ( self::REMOVE_CREDENTIALS_ACTION === $action && ( ! isset( $_POST['confirm_remove_credentials'] ) || '1' !== $_POST['confirm_remove_credentials'] ) ) {
+			$this->redirect( 'credential_removal_confirmation_required' );
+		}
 	}
 
 	private function redirect( string $status ): never {

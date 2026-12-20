@@ -8,8 +8,8 @@ global $wpdb;
 
 update_option( 'botsubscription_checkout_api_diagnostics', array( array( 'synthetic' => true ) ), false );
 
-define( 'WP_UNINSTALL_PLUGIN', 'botsubscription-checkout/botsubscription-checkout.php' );
-require WP_PLUGIN_DIR . '/botsubscription-checkout/uninstall.php';
+define( 'WP_UNINSTALL_PLUGIN', 'botsubscription/botsubscription.php' );
+require WP_PLUGIN_DIR . '/botsubscription/uninstall.php';
 
 $attempts_table          = $wpdb->prefix . 'botsubscription_checkout_attempts';
 $customer_sessions_table = $wpdb->prefix . 'botsubscription_checkout_customer_sessions';

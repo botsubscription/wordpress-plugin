@@ -9,7 +9,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const rootFiles = new Set([
 	'.gitignore', 'CHANGELOG.md', 'LICENSE', 'README.md', 'SECURITY.md',
-	'botsubscription-checkout.php', 'composer.json', 'composer.lock',
+	'botsubscription.php', 'composer.json', 'composer.lock',
 	'package.json', 'phpcs.xml.dist', 'readme.txt', 'uninstall.php',
 ]);
 
@@ -48,7 +48,7 @@ function sourceFiles() {
 }
 
 const pluginFiles = new Set([
-	'LICENSE', 'botsubscription-checkout.php', 'uninstall.php', 'readme.txt', 'CHANGELOG.md',
+	'LICENSE', 'botsubscription.php', 'uninstall.php', 'readme.txt', 'CHANGELOG.md',
 	'docs/setup.md', 'docs/operations.md', 'docs/troubleshooting.md', 'docs/privacy.md', 'docs/customization.md',
 ]);
 
@@ -69,7 +69,7 @@ function checkPluginFile(file, data, entry) {
 }
 
 function stagePlugin() {
-	const destination = path.join(root, 'build', 'stage', 'botsubscription-checkout');
+	const destination = path.join(root, 'build', 'stage', 'botsubscription');
 	assert.equal(fs.realpathSync(destination), destination, 'Expected a local staging directory');
 	const files = sourceFiles().filter(isPluginFile);
 	const index = new Map();

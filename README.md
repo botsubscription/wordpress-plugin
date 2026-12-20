@@ -1,10 +1,13 @@
 # BotSubscription for WordPress
 
-BotSubscription connects one WordPress site to one BotSubscription project.
-Checkout is the first module: it turns a normal WordPress page into a
-customer-authenticated purchase channel while BotSubscription remains
-authoritative for plans, customers, payments, subscriptions, entitlements, and
-chat access.
+[BotSubscription](https://botsubscription.com/) lets you sell memberships
+to Telegram and Discord communities on your WordPress site. Customers sign in
+with their chat account, choose a plan and open their invitations after payment.
+
+Manage plans, payment providers and chat access in the
+[BotSubscription Dashboard](https://dash.botsubscription.com/). Connect one
+project per WordPress site and publish checkout and customer account pages
+using your own theme.
 
 > WordPress connects to `https://api.botsubscription.com` and uses
 > `https://api2.botsubscription.com` for eligible retries.
@@ -44,14 +47,13 @@ chat access.
 - Customer account history, saved payment methods, balance funding, billing
   details, documents, entitlement checks and temporary chat invitations.
 
-Direct browser live updates and project administration remain separate. The
-existing plugin slug, PHP namespace, REST namespace, option names, shortcode,
-and block identifiers intentionally retain their checkout-era names for
-compatibility.
+The plugin folder and translation domain are `botsubscription`. The checkout
+block, shortcode, REST routes and stored settings retain their identifiers
+so existing pages and webhook registrations continue to work.
 
 ## Requirements
 
-- WordPress 6.5 or newer; automated checks cover WordPress 6.5 and 7.0.
+- WordPress 6.5 or newer. The release checks cover WordPress 6.5 and 7.2.
 - PHP 8.2 or newer; automated checks cover PHP 8.2 and 8.4.
 - A public HTTPS checkout page and an authorized return host in
   production. Exact loopback HTTP URLs are permitted only when WordPress is

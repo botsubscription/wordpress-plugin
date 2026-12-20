@@ -22,14 +22,14 @@ final class EntitlementService {
 		$response = $this->client->customer_entitlement( $customer->token(), $customer->user_id() );
 		$data     = $response->data();
 		if ( ! is_array( $data ) || ! is_bool( $data['active'] ?? null ) || ! is_array( $data['plans'] ?? null ) || ! array_is_list( $data['plans'] ) || count( $data['plans'] ) > 1000 ) {
-			throw new CheckoutException( 'Current access could not be verified.', 'INVALID_ENTITLEMENT_RESPONSE', 502, null, $response->request_id() );
+			CheckoutException::reject_response( $response, 'Current access could not be verified.', 'INVALID_ENTITLEMENT_RESPONSE' );
 		}
 
 		$plans = array();
 		foreach ( $data['plans'] as $plan ) {
 			$id = is_array( $plan ) ? ( $plan['plan_id'] ?? null ) : null;
 			if ( ! is_string( $id ) || 1 !== preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $id ) ) {
-				throw new CheckoutException( 'Current access could not be verified.', 'INVALID_ENTITLEMENT_RESPONSE', 502, null, $response->request_id() );
+				CheckoutException::reject_response( $response, 'Current access could not be verified.', 'INVALID_ENTITLEMENT_RESPONSE' );
 			}
 			$plans[ strtolower( $id ) ] = true;
 		}

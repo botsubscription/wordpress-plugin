@@ -197,27 +197,15 @@ add_filter( 'pre_http_request', $filter, 10, 3 );
 
 
 $balance_recovery_mode   = 'pending';
-$balance_recovery_calls  = array();
-$balance_recovery_action = 'status';
 $balance_recovery_id     = $topup_row['upstream_id'];
-$balance_recovery_filter = static function ( $preempt, array $args, string $url ) use ( $filter, $http_response, $assert, $project_id, $merchant_id, $customer_token, $api_key, $balance_recovery_id, &$balance_recovery_mode, &$balance_recovery_calls, &$balance_recovery_action ) {
+$balance_recovery_filter = static function ( $preempt, array $args, string $url ) use ( $filter, $http_response, $assert, $project_id, $merchant_id, $api_key, $balance_recovery_id, &$balance_recovery_mode ) {
 	$path = (string) wp_parse_url( $url, PHP_URL_PATH );
 	$base = '/v2/projects/' . $project_id . '/payment-requests/' . $balance_recovery_id;
 	if ( ! in_array( $path, array( $base, $base . '/cancel' ), true ) ) {
 		return $filter( $preempt, $args, $url );
 	}
-	$balance_recovery_calls[] = $args['method'] . ' ' . $path;
-	$token                    = 'status' === $balance_recovery_action ? $api_key : $customer_token;
-	$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $token, 'balance recovery uses the established read or customer mutation credential boundary' );
+	$assert( 'GET' === $args['method'] && $base === $path && ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $api_key, 'balance recovery only reads payment status' );
 	$assert( empty( $args['body'] ) && ! wp_parse_url( $url, PHP_URL_QUERY ), 'balance recovery cannot supply new payment amounts or ownership selectors' );
-	if ( 'POST' === $args['method'] ) {
-		if ( 'post_timeout' === $balance_recovery_mode ) {
-			return new WP_Error( 'http_request_failed', 'Synthetic balance recovery timeout' );
-		}
-		$result         = $http_response( 204, array() );
-		$result['body'] = '';
-		return $result;
-	}
 	if ( 'get_timeout' === $balance_recovery_mode ) {
 		return new WP_Error( 'http_request_failed', 'Synthetic balance status timeout' );
 	}
@@ -244,18 +232,16 @@ $balance_recovery_filter = static function ( $preempt, array $args, string $url 
 		)
 	);
 };
-$balance_reset           = static function ( bool $with_action = false ) use ( $wpdb, $topup_row, $topup_attempt, $authenticated_session_hash ): void {
+$balance_reset           = static function ( bool $with_action = false ) use ( $wpdb, $topup_row, $topup_attempt ): void {
 	$record                   = $topup_row;
 	$record['status']         = $with_action ? 'action_required' : 'pending';
 	$record['action_type']    = $with_action ? $topup_row['action_type'] : 'none';
 	$record['action_payload'] = $with_action ? $topup_row['action_payload'] : null;
 	$record['next_poll_at']   = gmdate( 'Y-m-d H:i:s', time() - 1 );
 	$wpdb->update( Schema::attempts_table(), $record, array( 'attempt_id' => $topup_attempt ) );
-	delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'cancel|' . $authenticated_session_hash ), 0, 40 ) );
 };
 remove_filter( 'pre_http_request', $filter, 10 );
 add_filter( 'pre_http_request', $balance_recovery_filter, 10, 3 );
-$balance_cancel_request = $auth_post( '/botsubscription-checkout/v1/attempts/' . $topup_attempt . '/cancel', array( 'confirmed' => true ), $topup_csrf );
 $balance_creates_before = count( $topup_calls );
 $balance_reset();
 $response = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $topup_attempt ) );
@@ -266,24 +252,12 @@ $balance_recovery_mode = 'completed';
 $balance_reset( true );
 $response = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $topup_attempt ) );
 $assert( 200 === $response->get_status() && 'completed' === $response->get_data()['data']['status'] && 'none' === $response->get_data()['data']['action']['type'], 'ordinary balance status recovery confirms completion without another top-up' );
-$balance_recovery_action = 'cancel';
-foreach ( array( 'cancelled', 'expired', 'completed' ) as $balance_recovery_mode ) {
+foreach ( array( 'cancelled', 'expired' ) as $balance_recovery_mode ) {
 	$balance_reset( true );
-	$response = rest_do_request( $balance_cancel_request );
-	$assert( 200 === $response->get_status() && $balance_recovery_mode === $response->get_data()['data']['status'] && 'none' === $response->get_data()['data']['action']['type'], 'balance cancellation reconciles the authoritative terminal result including completion races' );
+	$response = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $topup_attempt ) );
+	$assert( 200 === $response->get_status() && $balance_recovery_mode === $response->get_data()['data']['status'] && 'none' === $response->get_data()['data']['action']['type'], 'balance recovery honors provider terminal states without cancelling' );
 }
-foreach ( array( 'pending', 'mismatch', 'wrong_type', 'missing_amount', 'get_timeout', 'post_timeout' ) as $balance_recovery_mode ) {
-	$balance_reset( true );
-	$before   = count( $balance_recovery_calls );
-	$response = rest_do_request( $balance_cancel_request );
-	$stored   = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $topup_attempt ), ARRAY_A );
-	$assert( $response->get_status() >= 400 && 'action_required' === $stored['status'] && ! empty( $stored['action_payload'] ), 'uncertain balance cancellation preserves the existing recoverable action' );
-	$slice          = array_slice( $balance_recovery_calls, $before );
-	$post_count     = count( array_filter( $slice, static fn( string $call ): bool => str_starts_with( $call, 'POST ' ) ) );
-	$expected_total = 'post_timeout' === $balance_recovery_mode ? 1 : ( 'get_timeout' === $balance_recovery_mode ? 1 + \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS : 2 );
-	$assert( 1 === $post_count && count( $slice ) === $expected_total, 'balance cancellation never retries its POST automatically' );
-}
-$assert( count( $topup_calls ) === $balance_creates_before, 'resume status and cancellation never create another balance top-up' );
+$assert( count( $topup_calls ) === $balance_creates_before, 'balance recovery never creates another top-up' );
 $wpdb->update( Schema::attempts_table(), $topup_row, array( 'attempt_id' => $topup_attempt ) );
 remove_filter( 'pre_http_request', $balance_recovery_filter, 10 );
 add_filter( 'pre_http_request', $filter, 10, 3 );
@@ -315,7 +289,6 @@ $assert( 409 === $response->get_status() && count( $topup_calls ) === $saved_top
 $topup_method_mode = 'foreign';
 $response          = rest_do_request( $topup_request( wp_generate_uuid4(), $saved_topup_input ) );
 $assert( 422 === $response->get_status() && count( $topup_calls ) === $saved_topup_before + 1, 'saved top-up rejects cross-merchant funding without a charge' );
-remove_filter( 'botsubscription_checkout_hosted_actions', '__return_true' );
 $topup_method_mode = 'empty';
 $topup_mode        = 'hosted_paypal';
 $topup_id          = wp_generate_uuid4();
@@ -355,6 +328,5 @@ $prior_status = 'completed';
 $resolved     = rest_do_request( $topup_request( wp_generate_uuid4(), $prior_input ) )->get_data()['data'];
 $assert( 'completed' === $resolved['status'] && count( $topup_calls ) === $before + 1, 'a previous top-up completed during review prevents a second submission' );
 remove_filter( 'pre_http_request', $prior_filter, 11 );
-add_filter( 'botsubscription_checkout_hosted_actions', '__return_true' );
 remove_filter( 'pre_http_request', $topup_filter, 10 );
 add_filter( 'pre_http_request', $filter, 10, 3 );

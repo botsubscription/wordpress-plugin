@@ -20,8 +20,8 @@ final class Activator {
 		if ( ! $compatibility->is_compatible() ) {
 			deactivate_plugins( plugin_basename( BOTSUBSCRIPTION_CHECKOUT_FILE ) );
 			wp_die(
-				esc_html__( 'BotSubscription cannot be activated because this site does not meet its WordPress or PHP requirements.', 'botsubscription-checkout' ),
-				esc_html__( 'Plugin activation failed', 'botsubscription-checkout' ),
+				esc_html__( 'BotSubscription cannot be activated because this site does not meet its WordPress or PHP requirements.', 'botsubscription' ),
+				esc_html__( 'Plugin activation failed', 'botsubscription' ),
 				array( 'back_link' => true )
 			);
 		}
@@ -29,8 +29,8 @@ final class Activator {
 		if ( $network_wide && is_multisite() ) {
 			deactivate_plugins( plugin_basename( BOTSUBSCRIPTION_CHECKOUT_FILE ) );
 			wp_die(
-				esc_html__( 'Network activation is not supported. Activate BotSubscription separately on each site.', 'botsubscription-checkout' ),
-				esc_html__( 'Plugin activation failed', 'botsubscription-checkout' ),
+				esc_html__( 'Network activation is not supported. Activate BotSubscription separately on each site.', 'botsubscription' ),
+				esc_html__( 'Plugin activation failed', 'botsubscription' ),
 				array( 'back_link' => true )
 			);
 		}

@@ -47,14 +47,14 @@ final class AdminPage {
 	/** @return array<string,string> */
 	public static function screens(): array {
 		return array(
-			'overview'   => __( 'Overview', 'botsubscription-checkout' ),
-			'connection' => __( 'Connection', 'botsubscription-checkout' ),
-			'website'    => __( 'Website verification', 'botsubscription-checkout' ),
-			'checkout'   => __( 'Checkout', 'botsubscription-checkout' ),
-			'pages'      => __( 'Account pages', 'botsubscription-checkout' ),
-			'health'     => __( 'System health', 'botsubscription-checkout' ),
-			'data'       => __( 'Data & privacy', 'botsubscription-checkout' ),
-			'support'    => __( 'Support', 'botsubscription-checkout' ),
+			'overview'   => __( 'Overview', 'botsubscription' ),
+			'connection' => __( 'Connection', 'botsubscription' ),
+			'website'    => __( 'Website verification', 'botsubscription' ),
+			'checkout'   => __( 'Checkout', 'botsubscription' ),
+			'pages'      => __( 'Account pages', 'botsubscription' ),
+			'health'     => __( 'System health', 'botsubscription' ),
+			'data'       => __( 'Data & privacy', 'botsubscription' ),
+			'support'    => __( 'Support', 'botsubscription' ),
 		);
 	}
 
@@ -109,7 +109,7 @@ final class AdminPage {
 		if ( current_user_can( $cap ) && isset( $submenu[ self::PAGE_SLUG ] ) && is_array( $submenu[ self::PAGE_SLUG ] ) ) {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- External submenu URLs must bypass plugin_basename() path normalization.
 			$submenu[ self::PAGE_SLUG ][] = array(
-				__( 'Dashboard ↗', 'botsubscription-checkout' ),
+				__( 'Dashboard ↗', 'botsubscription' ),
 				$cap,
 				ApiConfiguration::dashboard_url(),
 			);
@@ -130,8 +130,8 @@ final class AdminPage {
 		?>
 		<summary>
 			<span>
-				<strong><?php esc_html_e( 'Technical details', 'botsubscription-checkout' ); ?></strong>
-				<?php esc_html_e( 'Reference information for troubleshooting with BotSubscription support.', 'botsubscription-checkout' ); ?>
+				<strong><?php esc_html_e( 'Technical details', 'botsubscription' ); ?></strong>
+				<?php esc_html_e( 'Reference information for troubleshooting with BotSubscription support.', 'botsubscription' ); ?>
 			</span>
 			<span class="dashicons dashicons-arrow-down-alt2" aria-hidden="true"></span>
 		</summary>
@@ -172,31 +172,31 @@ final class AdminPage {
 		$cleanup_status         = ScheduleReadiness::status( $cleanup_at, time(), DAY_IN_SECONDS );
 		$critical_notices       = array();
 		if ( $has_api_key && 'scheduled' !== $reconciliation_status ) {
-			$critical_notices[] = __( 'Background payment recovery is missing or overdue. Restore missing schedules in System health, or ask your host to investigate overdue tasks. Use Reconcile pending checkouts for recovery.', 'botsubscription-checkout' );
+			$critical_notices[] = __( 'Background payment recovery is missing or overdue. Restore missing schedules in System health, or ask your host to investigate overdue tasks. Use Reconcile pending checkouts for recovery.', 'botsubscription' );
 		}
 		if ( 'scheduled' !== $cleanup_status ) {
-			$critical_notices[] = __( 'Privacy cleanup is missing or overdue. Restore missing schedules in System health and ask your host to confirm WordPress scheduled tasks are running.', 'botsubscription-checkout' );
+			$critical_notices[] = __( 'Privacy cleanup is missing or overdue. Restore missing schedules in System health and ask your host to confirm WordPress scheduled tasks are running.', 'botsubscription' );
 		}
 		if ( ! $this->protector->is_available() ) {
-			$critical_notices[] = __( 'This host does not provide Sodium or AES-256-GCM through OpenSSL. A BotSubscription credential cannot be saved safely.', 'botsubscription-checkout' );
+			$critical_notices[] = __( 'This host does not provide Sodium or AES-256-GCM through OpenSSL. A BotSubscription credential cannot be saved safely.', 'botsubscription' );
 		}
 		if ( $webhook_missing ) {
-			$critical_notices[] = __( 'Critical readiness problem: no verified webhook is registered.', 'botsubscription-checkout' );
+			$critical_notices[] = __( 'Critical readiness problem: no verified webhook is registered.', 'botsubscription' );
 		} elseif ( $has_webhook && ! $webhook_registered ) {
-			$critical_notices[] = __( 'Error: saved webhook identifier is invalid', 'botsubscription-checkout' );
+			$critical_notices[] = __( 'Error: saved webhook identifier is invalid', 'botsubscription' );
 		}
 		if ( $login_status['blocked'] ) {
 			$critical_notices[] = $login_status['message'];
 		}
 		$payment_updates = match ( true ) {
-			$webhook_registered => array( 'is-ok', __( 'Notifications active', 'botsubscription-checkout' ) ),
-			$webhook_missing, $has_webhook => array( 'is-attention', __( 'Needs attention', 'botsubscription-checkout' ) ),
-			default => array( '', __( 'Scheduled checks', 'botsubscription-checkout' ) ),
+			$webhook_registered => array( 'is-ok', __( 'Notifications active', 'botsubscription' ) ),
+			$webhook_missing, $has_webhook => array( 'is-attention', __( 'Needs attention', 'botsubscription' ) ),
+			default => array( '', __( 'Scheduled checks', 'botsubscription' ) ),
 		};
 		try {
 			$api_origin = ApiConfiguration::base_url();
 		} catch ( RuntimeException ) {
-			$api_origin         = __( 'Invalid development API override. Check BOTSUBSCRIPTION_CHECKOUT_DEV_API_ORIGIN in wp-config.php.', 'botsubscription-checkout' );
+			$api_origin         = __( 'Invalid development API override. Check BOTSUBSCRIPTION_CHECKOUT_DEV_API_ORIGIN in wp-config.php.', 'botsubscription' );
 			$critical_notices[] = $api_origin;
 		}
 
@@ -217,14 +217,14 @@ final class AdminPage {
 								<path fill="currentColor" fill-rule="evenodd" d="<?php echo esc_attr( self::LOGO_NAME ); ?>"/>
 							</svg>
 						</a>
-						<span class="bs-admin-version"><span class="screen-reader-text"><?php esc_html_e( 'Plugin version', 'botsubscription-checkout' ); ?> </span><?php echo esc_html( 'v' . BOTSUBSCRIPTION_CHECKOUT_VERSION ); ?></span>
+						<span class="bs-admin-version"><span class="screen-reader-text"><?php esc_html_e( 'Plugin version', 'botsubscription' ); ?> </span><?php echo esc_html( 'v' . BOTSUBSCRIPTION_CHECKOUT_VERSION ); ?></span>
 					</span>
 					<span class="bs-admin-environment"><?php echo esc_html( $verified && $settings['last_health_check_environment'] ? $settings['last_health_check_environment'] : ApiConfiguration::environment() ); ?></span>
 				</div>
 				<div class="bs-admin-bar-actions">
-					<a class="button" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( ApiConfiguration::dashboard_url() ); ?>"><?php esc_html_e( 'BotSubscription Dashboard', 'botsubscription-checkout' ); ?> <span class="dashicons dashicons-external" aria-hidden="true"></span></a>
+					<a class="button" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( ApiConfiguration::dashboard_url() ); ?>"><?php esc_html_e( 'BotSubscription Dashboard', 'botsubscription' ); ?> <span class="dashicons dashicons-external" aria-hidden="true"></span></a>
 					<?php if ( isset( $links['checkout'] ) ) : ?>
-						<a class="button bs-admin-view" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( $links['checkout'] ); ?>"><?php esc_html_e( 'View checkout', 'botsubscription-checkout' ); ?> <span class="dashicons dashicons-external" aria-hidden="true"></span></a>
+						<a class="button bs-admin-view" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( $links['checkout'] ); ?>"><?php esc_html_e( 'View checkout', 'botsubscription' ); ?> <span class="dashicons dashicons-external" aria-hidden="true"></span></a>
 					<?php endif; ?>
 				</div>
 			</header>
@@ -233,14 +233,14 @@ final class AdminPage {
 			<?php $this->render_status( $status, $settings ); ?>
 			<?php if ( array() !== $critical_notices ) : ?>
 				<section class="bs-admin-critical" aria-labelledby="botsubscription-critical-heading">
-					<h2 id="botsubscription-critical-heading"><?php esc_html_e( 'Critical issues', 'botsubscription-checkout' ); ?></h2>
+					<h2 id="botsubscription-critical-heading"><?php esc_html_e( 'Critical issues', 'botsubscription' ); ?></h2>
 					<div class="notice notice-error inline">
 						<ul>
 							<?php foreach ( $critical_notices as $critical_notice ) : ?>
 								<li><strong><?php echo esc_html( $critical_notice ); ?></strong></li>
 							<?php endforeach; ?>
 						</ul>
-						<p><a href="<?php echo esc_url( self::url( 'connection' ) ); ?>"><?php esc_html_e( 'Review connection settings', 'botsubscription-checkout' ); ?></a> &middot; <a href="<?php echo esc_url( self::url( 'health' ) ); ?>"><?php esc_html_e( 'Review readiness and recovery options', 'botsubscription-checkout' ); ?></a></p>
+						<p><a href="<?php echo esc_url( self::url( 'connection' ) ); ?>"><?php esc_html_e( 'Review connection settings', 'botsubscription' ); ?></a> &middot; <a href="<?php echo esc_url( self::url( 'health' ) ); ?>"><?php esc_html_e( 'Review readiness and recovery options', 'botsubscription' ); ?></a></p>
 					</div>
 				</section>
 			<?php endif; ?>
@@ -268,29 +268,29 @@ final class AdminPage {
 			);
 		}
 		?>
-		<h2><?php esc_html_e( 'Recent API errors', 'botsubscription-checkout' ); ?></h2>
-		<p class="description"><?php esc_html_e( 'Match the customer’s support reference below. If the request is no longer listed, give BotSubscription support the reference and the approximate time of the error.', 'botsubscription-checkout' ); ?></p>
+		<h2><?php esc_html_e( 'Recent API errors', 'botsubscription' ); ?></h2>
+		<p class="description"><?php esc_html_e( 'Match the customer’s support reference below. If the request is no longer listed, give BotSubscription support the reference and the approximate time of the error.', 'botsubscription' ); ?></p>
 		<?php if ( $errors ) : ?>
-			<p><?php esc_html_e( 'Expand an error for selected request and response fields from the last 12 eligible API calls. Credentials, customer identifiers, email addresses and payment links are excluded.', 'botsubscription-checkout' ); ?></p>
+			<p><?php esc_html_e( 'Expand an error for selected request and response fields from the last 12 eligible API calls. Credentials, customer identifiers, email addresses and payment links are excluded.', 'botsubscription' ); ?></p>
 			<div class="bs-admin-errors">
 				<?php foreach ( $errors as $index => $error ) : ?>
 					<details>
 						<summary>
 							<span class="bs-admin-error-code"><?php echo esc_html( $error['code'] ); ?></span>
-							<span class="bs-admin-http"><?php echo $error['status'] ? 'HTTP ' . esc_html( (string) $error['status'] ) : esc_html__( 'No response', 'botsubscription-checkout' ); ?></span>
+							<span class="bs-admin-http"><?php echo $error['status'] ? 'HTTP ' . esc_html( (string) $error['status'] ) : esc_html__( 'No response', 'botsubscription' ); ?></span>
 							<span><?php echo esc_html( $error['time'] ); ?></span>
 							<?php if ( '' !== $error['message'] ) : ?>
 								<span class="bs-admin-error-message"><?php echo esc_html( $error['message'] ); ?></span>
 							<?php endif; ?>
-							<span class="bs-admin-reference"><?php esc_html_e( 'Support reference', 'botsubscription-checkout' ); ?> <code><?php echo esc_html( $error['id'] ); ?></code></span>
+							<span class="bs-admin-reference"><?php esc_html_e( 'Support reference', 'botsubscription' ); ?> <code><?php echo esc_html( $error['id'] ); ?></code></span>
 							<span class="dashicons dashicons-arrow-down-alt2" aria-hidden="true"></span>
 						</summary>
 						<div class="bs-admin-trace">
 							<pre id="<?php echo esc_attr( 'bs-admin-trace-' . $index ); ?>" dir="ltr" tabindex="0"><?php echo esc_html( $error['detail'] ); ?></pre>
 							<div class="bs-admin-copy">
-								<button type="button" class="button" hidden data-bs-copy="<?php echo esc_attr( 'bs-admin-trace-' . $index ); ?>" data-copied="<?php esc_attr_e( 'Copied', 'botsubscription-checkout' ); ?>" data-copy-failed="<?php esc_attr_e( 'Copy failed. The details are selected; press Ctrl+C or Command+C.', 'botsubscription-checkout' ); ?>">
+								<button type="button" class="button" hidden data-bs-copy="<?php echo esc_attr( 'bs-admin-trace-' . $index ); ?>" data-copied="<?php esc_attr_e( 'Copied', 'botsubscription' ); ?>" data-copy-failed="<?php esc_attr_e( 'Copy failed. The details are selected; press Ctrl+C or Command+C.', 'botsubscription' ); ?>">
 									<span class="dashicons dashicons-clipboard" aria-hidden="true"></span>
-									<span><?php esc_html_e( 'Copy details', 'botsubscription-checkout' ); ?></span>
+									<span><?php esc_html_e( 'Copy details', 'botsubscription' ); ?></span>
 								</button>
 								<span class="bs-admin-copy-status" role="status"></span>
 							</div>
@@ -299,7 +299,7 @@ final class AdminPage {
 				<?php endforeach; ?>
 			</div>
 		<?php else : ?>
-			<p><?php esc_html_e( 'No errors in the recent API traces.', 'botsubscription-checkout' ); ?></p>
+			<p><?php esc_html_e( 'No errors in the recent API traces.', 'botsubscription' ); ?></p>
 		<?php endif; ?>
 		<?php
 	}
@@ -308,8 +308,8 @@ final class AdminPage {
 		$ids   = $portal->assigned();
 		$links = $portal->permalinks();
 		?>
-		<h2 id="botsubscription-account-pages"><?php esc_html_e( 'Page assignments', 'botsubscription-checkout' ); ?></h2>
-		<p><?php esc_html_e( 'Select a different WordPress page for each section or publish the missing pages with a checkout block. Assigned pages keep their content. You can rename them and edit their permalinks in Pages.', 'botsubscription-checkout' ); ?></p>
+		<h2 id="botsubscription-account-pages"><?php esc_html_e( 'Page assignments', 'botsubscription' ); ?></h2>
+		<p><?php esc_html_e( 'Select a different WordPress page for each section or publish the missing pages with a checkout block. Assigned pages keep their content. You can rename them and edit their permalinks in Pages.', 'botsubscription' ); ?></p>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::PAGES_ACTION ); ?>">
 			<?php wp_nonce_field( self::PAGES_ACTION ); ?>
@@ -321,32 +321,32 @@ final class AdminPage {
 							<?php
 							wp_dropdown_pages(
 								array(
-									'id'                => 'bs-page-' . $slug,
-									'name'              => 'account_pages[' . $slug . ']',
-									'selected'          => $ids[ $slug ] ?? 0,
-									'exclude'           => $ids['checkout'],
+									'id'                => esc_attr( 'bs-page-' . $slug ),
+									'name'              => esc_attr( 'account_pages[' . $slug . ']' ),
+									'selected'          => absint( $ids[ $slug ] ?? 0 ),
+									'exclude'           => absint( $ids['checkout'] ),
 									'post_status'       => array( 'publish', 'draft', 'pending', 'private', 'future' ),
-									'show_option_none'  => esc_html__( 'Use checkout page', 'botsubscription-checkout' ),
+									'show_option_none'  => esc_html__( 'Use checkout page', 'botsubscription' ),
 									'option_none_value' => '0',
 									'show_if_empty'     => true,
 								)
 							);
 							?>
 							<?php if ( isset( $ids[ $slug ] ) ) : ?>
-								<a href="<?php echo esc_url( (string) get_edit_post_link( $ids[ $slug ], '' ) ); ?>"><?php esc_html_e( 'Edit', 'botsubscription-checkout' ); ?></a>
+								<a href="<?php echo esc_url( (string) get_edit_post_link( $ids[ $slug ], '' ) ); ?>"><?php esc_html_e( 'Edit', 'botsubscription' ); ?></a>
 								<?php if ( isset( $links[ $slug ] ) ) : ?>
-									<a href="<?php echo esc_url( $links[ $slug ] ); ?>"><?php esc_html_e( 'View', 'botsubscription-checkout' ); ?></a>
+									<a href="<?php echo esc_url( $links[ $slug ] ); ?>"><?php esc_html_e( 'View', 'botsubscription' ); ?></a>
 								<?php else : ?>
-									<?php esc_html_e( 'Using checkout until published', 'botsubscription-checkout' ); ?>
+									<?php esc_html_e( 'Using checkout until published', 'botsubscription' ); ?>
 								<?php endif; ?>
 							<?php endif; ?>
 						</td>
 					</tr>
 				<?php endforeach; ?>
 			</table>
-			<?php submit_button( __( 'Save account pages', 'botsubscription-checkout' ), 'primary', 'save_pages', false ); ?>
+			<?php submit_button( __( 'Save account pages', 'botsubscription' ), 'primary', 'save_pages', false ); ?>
 			<?php if ( current_user_can( 'publish_pages' ) && array_diff_key( PortalPages::sections(), $ids ) ) : ?>
-				<?php submit_button( __( 'Publish missing account pages', 'botsubscription-checkout' ), 'primary', 'publish_missing', false ); ?>
+				<?php submit_button( __( 'Publish missing account pages', 'botsubscription' ), 'primary', 'publish_missing', false ); ?>
 			<?php endif; ?>
 		</form>
 		<?php
@@ -388,14 +388,15 @@ final class AdminPage {
 		$this->authorize();
 		$section = isset( $_POST['settings_section'] ) ? sanitize_key( wp_unslash( $_POST['settings_section'] ) ) : '';
 		if ( ! in_array( $section, array( '', 'checkout', 'data', 'connection' ), true ) ) {
-			wp_die( esc_html__( 'Unknown settings section.', 'botsubscription-checkout' ) );
+			wp_die( esc_html__( 'Unknown settings section.', 'botsubscription' ) );
 		}
 		check_admin_referer( self::SAVE_ACTION . ( '' === $section ? '' : '_' . $section ) );
 
-		$current       = $this->options->all();
-		$has_api_key   = '' !== (string) $current['api_key'];
-		$project       = isset( $_POST['project_id'] ) ? strtolower( trim( sanitize_text_field( wp_unslash( $_POST['project_id'] ) ) ) ) : '';
-		$submitted_key = isset( $_POST['api_key'] ) ? trim( (string) wp_unslash( $_POST['api_key'] ) ) : '';
+		$current     = $this->options->all();
+		$has_api_key = '' !== (string) $current['api_key'];
+		$project     = isset( $_POST['project_id'] ) ? strtolower( trim( sanitize_text_field( wp_unslash( $_POST['project_id'] ) ) ) ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- valid_secret_input checks the original credential bytes before use.
+		$submitted_key = is_string( $_POST['api_key'] ?? null ) ? trim( wp_unslash( $_POST['api_key'] ) ) : '';
 
 		$next = $current;
 		if ( '' === $section || 'checkout' === $section ) {
@@ -409,8 +410,8 @@ final class AdminPage {
 		if ( '' === $section || 'data' === $section ) {
 			$next['debug_enabled']          = isset( $_POST['debug_enabled'] );
 			$next['delete_on_uninstall']    = isset( $_POST['delete_on_uninstall'] );
-			$next['attempt_retention_days'] = $this->bounded_days( $_POST['attempt_retention_days'] ?? 7 );
-			$next['webhook_retention_days'] = $this->bounded_days( $_POST['webhook_retention_days'] ?? 14 );
+			$next['attempt_retention_days'] = $this->bounded_days( absint( wp_unslash( $_POST['attempt_retention_days'] ?? 7 ) ) );
+			$next['webhook_retention_days'] = $this->bounded_days( absint( wp_unslash( $_POST['webhook_retention_days'] ?? 14 ) ) );
 		}
 		if ( 'checkout' === $section || 'data' === $section ) {
 			$this->options->save( $next );
@@ -495,11 +496,11 @@ final class AdminPage {
 	 */
 	private function render_schedule( int|false $scheduled_at, string $status ): void {
 		if ( 'missing' === $status ) {
-			esc_html_e( 'Error: task is not scheduled', 'botsubscription-checkout' );
+			esc_html_e( 'Error: task is not scheduled', 'botsubscription' );
 			return;
 		}
 
-		echo esc_html( 'overdue' === $status ? __( 'Error: task is overdue', 'botsubscription-checkout' ) : __( 'Scheduled; execution not verified', 'botsubscription-checkout' ) );
+		echo esc_html( 'overdue' === $status ? __( 'Error: task is overdue', 'botsubscription' ) : __( 'Scheduled; execution not verified', 'botsubscription' ) );
 		echo '<br>' . esc_html( $this->local_time( (int) $scheduled_at ) );
 	}
 
@@ -542,7 +543,7 @@ final class AdminPage {
 
 	private function authorize(): void {
 		if ( ! current_user_can( PluginConfiguration::ADMIN_CAPABILITY ) ) {
-			wp_die( esc_html__( 'You are not allowed to manage BotSubscription.', 'botsubscription-checkout' ) );
+			wp_die( esc_html__( 'You are not allowed to manage BotSubscription.', 'botsubscription' ) );
 		}
 	}
 
@@ -556,50 +557,50 @@ final class AdminPage {
 	 */
 	private function render_status( string $status, array $settings ): void {
 		$messages = array(
-			'website_project_mismatch'                 => array( 'error', __( 'The saved website proof belongs to another project. Check your project ID or remove the local proof before switching projects.', 'botsubscription-checkout' ) ),
-			'saved'                                    => array( 'success', __( 'Settings saved.', 'botsubscription-checkout' ) ),
-			'connection_saved'                         => array( 'success', __( 'The connection was verified, the project credentials were saved and locked, and the webhook was registered automatically.', 'botsubscription-checkout' ) ),
-			'connection_saved_local'                   => array( 'success', __( 'Connection verified and credentials saved. Local checkout will check payment status by polling.', 'botsubscription-checkout' ) ),
-			'connection_saved_webhook_failed'          => array( 'error', __( 'The project credentials were verified, saved, and locked, but webhook registration failed. Event delivery is degraded until the automatic repair or an immediate manual retry succeeds.', 'botsubscription-checkout' ) ),
-			'credentials_locked'                       => array( 'error', __( 'The saved project and API key are locked. Use the confirmed removal process before connecting different credentials.', 'botsubscription-checkout' ) ),
-			'credentials_removed'                      => array( 'success', __( 'The saved project and API credential were permanently removed from this WordPress site.', 'botsubscription-checkout' ) ),
-			'credential_removal_confirmation_required' => array( 'error', __( 'Confirm that you understand the checkout impact before removing saved credentials.', 'botsubscription-checkout' ) ),
-			'remove_webhook_before_credentials'        => array( 'error', __( 'Remove the registered webhook before removing the saved credentials.', 'botsubscription-checkout' ) ),
-			'invalid_project'                          => array( 'error', __( 'Enter a valid BotSubscription project UUID.', 'botsubscription-checkout' ) ),
-			'invalid_page'                             => array( 'error', __( 'Select a valid WordPress page for checkout.', 'botsubscription-checkout' ) ),
-			'api_key_required'                         => array( 'error', __( 'Enter a BotSubscription project API key. No connection details were saved.', 'botsubscription-checkout' ) ),
-			'invalid_key'                              => array( 'error', __( 'The API key contains unsupported characters or has an unexpected length.', 'botsubscription-checkout' ) ),
-			'encryption_unavailable'                   => array( 'error', __( 'The API key could not be protected on this host. No credential was saved.', 'botsubscription-checkout' ) ),
+			'website_project_mismatch'                 => array( 'error', __( 'The saved website proof belongs to another project. Check your project ID or remove the local proof before switching projects.', 'botsubscription' ) ),
+			'saved'                                    => array( 'success', __( 'Settings saved.', 'botsubscription' ) ),
+			'connection_saved'                         => array( 'success', __( 'The connection was verified, the project credentials were saved and locked, and the webhook was registered automatically.', 'botsubscription' ) ),
+			'connection_saved_local'                   => array( 'success', __( 'Connection verified and credentials saved. Local checkout will check payment status by polling.', 'botsubscription' ) ),
+			'connection_saved_webhook_failed'          => array( 'error', __( 'The project credentials were verified, saved, and locked, but webhook registration failed. Event delivery is degraded until the automatic repair or an immediate manual retry succeeds.', 'botsubscription' ) ),
+			'credentials_locked'                       => array( 'error', __( 'The saved project and API key are locked. Use the confirmed removal process before connecting different credentials.', 'botsubscription' ) ),
+			'credentials_removed'                      => array( 'success', __( 'The saved project and API credential were permanently removed from this WordPress site.', 'botsubscription' ) ),
+			'credential_removal_confirmation_required' => array( 'error', __( 'Confirm that you understand the checkout impact before removing saved credentials.', 'botsubscription' ) ),
+			'remove_webhook_before_credentials'        => array( 'error', __( 'Remove the registered webhook before removing the saved credentials.', 'botsubscription' ) ),
+			'invalid_project'                          => array( 'error', __( 'Enter a valid BotSubscription project UUID.', 'botsubscription' ) ),
+			'invalid_page'                             => array( 'error', __( 'Select a valid WordPress page for checkout.', 'botsubscription' ) ),
+			'api_key_required'                         => array( 'error', __( 'Enter a BotSubscription project API key. No connection details were saved.', 'botsubscription' ) ),
+			'invalid_key'                              => array( 'error', __( 'The API key contains unsupported characters or has an unexpected length.', 'botsubscription' ) ),
+			'encryption_unavailable'                   => array( 'error', __( 'The API key could not be protected on this host. No credential was saved.', 'botsubscription' ) ),
 			'connection_ok'                            => array( 'success', $this->connection_result_message( $settings ) ),
 			'connection_failed'                        => array( 'error', $this->connection_result_message( $settings ) ),
-			'connection_validation_failed'             => array( 'error', sprintf( '%s %s', $this->connection_result_message( $settings ), __( 'The proposed project and API key were not saved; any existing connection was kept.', 'botsubscription-checkout' ) ) ),
-			'webhook_registered'                       => array( 'success', __( 'The webhook endpoint was registered and its signing secret was protected.', 'botsubscription-checkout' ) ),
-			'webhook_exists'                           => array( 'warning', __( 'A webhook is already registered for this site.', 'botsubscription-checkout' ) ),
-			'webhook_url_invalid'                      => array( 'error', __( 'The WordPress webhook URL is not safe for the current environment.', 'botsubscription-checkout' ) ),
-			'webhook_registration_failed'              => array( 'error', __( 'The webhook could not be registered.', 'botsubscription-checkout' ) ),
-			'webhook_test_scheduled'                   => array( 'success', __( 'The test webhook was scheduled upstream.', 'botsubscription-checkout' ) ),
-			'webhook_test_failed'                      => array( 'error', __( 'The test webhook could not be scheduled.', 'botsubscription-checkout' ) ),
-			'webhook_missing'                          => array( 'error', __( 'No webhook is registered for this site. Automatic recovery will keep retrying while the verified connection remains active.', 'botsubscription-checkout' ) ),
-			'webhook_removed'                          => array( 'warning', __( 'The webhook connection was removed and automatic repair was paused. Register it again, or remove the saved credentials now.', 'botsubscription-checkout' ) ),
-			'webhook_deletion_failed'                  => array( 'error', __( 'The upstream webhook could not be removed.', 'botsubscription-checkout' ) ),
-			'reconciliation_scheduled'                 => array( 'success', __( 'Pending checkout reconciliation was scheduled.', 'botsubscription-checkout' ) ),
-			'reconciliation_failed'                    => array( 'error', __( 'Pending checkout reconciliation could not be scheduled.', 'botsubscription-checkout' ) ),
-			'schedules_restored'                       => array( 'success', __( 'Missing local schedules were restored. Existing tasks were preserved; execution still needs to be verified.', 'botsubscription-checkout' ) ),
-			'schedules_restore_failed'                 => array( 'error', __( 'One or more local schedules could not be restored. Ask your host to check WordPress cron and retry.', 'botsubscription-checkout' ) ),
-			'account_pages_saved'                      => array( 'success', __( 'Account pages saved. Share the published links from the checkout page settings.', 'botsubscription-checkout' ) ),
-			'invalid_account_pages'                    => array( 'error', __( 'Choose a different editable page for each account section.', 'botsubscription-checkout' ) ),
-			'account_pages_failed'                     => array( 'error', __( 'Some pages could not be published. Review the saved assignments before trying again.', 'botsubscription-checkout' ) ),
-			'checkout_page_created'                    => array( 'success', __( 'A draft checkout page was created and selected. Review it before publishing.', 'botsubscription-checkout' ) ),
-			'checkout_page_exists'                     => array( 'warning', __( 'The selected checkout page already exists.', 'botsubscription-checkout' ) ),
-			'checkout_page_failed'                     => array( 'error', __( 'The checkout page could not be created.', 'botsubscription-checkout' ) ),
-			'checkout_design_page_missing'             => array( 'error', __( 'Select a valid checkout page before adding the editable checkout block.', 'botsubscription-checkout' ) ),
-			'checkout_design_forbidden'                => array( 'error', __( 'You are not allowed to edit the selected checkout page.', 'botsubscription-checkout' ) ),
-			'checkout_design_shortcode'                => array( 'warning', __( 'The selected page already uses the checkout shortcode. Replace that shortcode with the BotSubscription Checkout block in the page editor to avoid rendering checkout twice.', 'botsubscription-checkout' ) ),
-			'checkout_design_failed'                   => array( 'error', __( 'The editable checkout block could not be added to the selected page.', 'botsubscription-checkout' ) ),
-			'support_report_sent'                      => array( 'success', __( 'The redacted diagnostic report was sent to the BotSubscription team.', 'botsubscription-checkout' ) ),
-			'support_report_failed'                    => array( 'error', __( 'The diagnostic report could not be sent. Review the report result and recent API trace below, or download the report instead.', 'botsubscription-checkout' ) ),
-			'support_report_confirmation_required'     => array( 'error', __( 'Confirm that you consent to sending the diagnostic report.', 'botsubscription-checkout' ) ),
-			'support_report_connection_required'       => array( 'error', __( 'Connect and verify a project before sending a diagnostic report.', 'botsubscription-checkout' ) ),
+			'connection_validation_failed'             => array( 'error', sprintf( '%s %s', $this->connection_result_message( $settings ), __( 'The proposed project and API key were not saved; any existing connection was kept.', 'botsubscription' ) ) ),
+			'webhook_registered'                       => array( 'success', __( 'The webhook endpoint was registered and its signing secret was protected.', 'botsubscription' ) ),
+			'webhook_exists'                           => array( 'warning', __( 'A webhook is already registered for this site.', 'botsubscription' ) ),
+			'webhook_url_invalid'                      => array( 'error', __( 'The WordPress webhook URL is not safe for the current environment.', 'botsubscription' ) ),
+			'webhook_registration_failed'              => array( 'error', __( 'The webhook could not be registered.', 'botsubscription' ) ),
+			'webhook_test_scheduled'                   => array( 'success', __( 'The test webhook was scheduled upstream.', 'botsubscription' ) ),
+			'webhook_test_failed'                      => array( 'error', __( 'The test webhook could not be scheduled.', 'botsubscription' ) ),
+			'webhook_missing'                          => array( 'error', __( 'No webhook is registered for this site. Automatic recovery will keep retrying while the verified connection remains active.', 'botsubscription' ) ),
+			'webhook_removed'                          => array( 'warning', __( 'The webhook connection was removed and automatic repair was paused. Register it again, or remove the saved credentials now.', 'botsubscription' ) ),
+			'webhook_deletion_failed'                  => array( 'error', __( 'The upstream webhook could not be removed.', 'botsubscription' ) ),
+			'reconciliation_scheduled'                 => array( 'success', __( 'Pending checkout reconciliation was scheduled.', 'botsubscription' ) ),
+			'reconciliation_failed'                    => array( 'error', __( 'Pending checkout reconciliation could not be scheduled.', 'botsubscription' ) ),
+			'schedules_restored'                       => array( 'success', __( 'Missing local schedules were restored. Existing tasks were preserved; execution still needs to be verified.', 'botsubscription' ) ),
+			'schedules_restore_failed'                 => array( 'error', __( 'One or more local schedules could not be restored. Ask your host to check WordPress cron and retry.', 'botsubscription' ) ),
+			'account_pages_saved'                      => array( 'success', __( 'Account pages saved. Share the published links from the checkout page settings.', 'botsubscription' ) ),
+			'invalid_account_pages'                    => array( 'error', __( 'Choose a different editable page for each account section.', 'botsubscription' ) ),
+			'account_pages_failed'                     => array( 'error', __( 'Some pages could not be published. Review the saved assignments before trying again.', 'botsubscription' ) ),
+			'checkout_page_created'                    => array( 'success', __( 'A draft checkout page was created and selected. Review it before publishing.', 'botsubscription' ) ),
+			'checkout_page_exists'                     => array( 'warning', __( 'The selected checkout page already exists.', 'botsubscription' ) ),
+			'checkout_page_failed'                     => array( 'error', __( 'The checkout page could not be created.', 'botsubscription' ) ),
+			'checkout_design_page_missing'             => array( 'error', __( 'Select a valid checkout page before adding the editable checkout block.', 'botsubscription' ) ),
+			'checkout_design_forbidden'                => array( 'error', __( 'You are not allowed to edit the selected checkout page.', 'botsubscription' ) ),
+			'checkout_design_shortcode'                => array( 'warning', __( 'The selected page already uses the checkout shortcode. Replace that shortcode with the BotSubscription Checkout block in the page editor to avoid rendering checkout twice.', 'botsubscription' ) ),
+			'checkout_design_failed'                   => array( 'error', __( 'The editable checkout block could not be added to the selected page.', 'botsubscription' ) ),
+			'support_report_sent'                      => array( 'success', __( 'The redacted diagnostic report was sent to the BotSubscription team.', 'botsubscription' ) ),
+			'support_report_failed'                    => array( 'error', __( 'The diagnostic report could not be sent. Review the report result and recent API trace below, or download the report instead.', 'botsubscription' ) ),
+			'support_report_confirmation_required'     => array( 'error', __( 'Confirm that you consent to sending the diagnostic report.', 'botsubscription' ) ),
+			'support_report_connection_required'       => array( 'error', __( 'Connect and verify a project before sending a diagnostic report.', 'botsubscription' ) ),
 		);
 
 		if ( ! isset( $messages[ $status ] ) ) {
@@ -625,25 +626,25 @@ final class AdminPage {
 		$account_count = max( 0, (int) $settings['last_health_check_merchant_account_count'] );
 
 		if ( '' === $code ) {
-			return __( 'The connection has not been checked yet.', 'botsubscription-checkout' );
+			return __( 'The connection has not been checked yet.', 'botsubscription' );
 		}
 
 		if ( 'OK' === $code ) {
 			if ( 'complete' !== (string) $settings['last_health_check_stage'] ) {
-				return __( 'The connection was previously verified. Run Check connection to refresh the detailed result.', 'botsubscription-checkout' );
+				return __( 'The connection was previously verified. Run Check connection to refresh the detailed result.', 'botsubscription' );
 			}
 
 			$mode = match ( $settings['last_health_check_environment'] ?? '' ) {
-				'sandbox' => __( 'Sandbox', 'botsubscription-checkout' ),
-				'production' => __( 'Production', 'botsubscription-checkout' ),
+				'sandbox' => __( 'Sandbox', 'botsubscription' ),
+				'production' => __( 'Production', 'botsubscription' ),
 				default => '',
 			};
 			if ( '' === $mode ) {
-				return __( 'Run Check connection to verify the project payment environment.', 'botsubscription-checkout' );
+				return __( 'Run Check connection to verify the project payment environment.', 'botsubscription' );
 			}
 			$message = sprintf(
 				/* translators: 1: project payment environment, 2: plan count, 3: matching merchant count. */
-				__( 'Connection verified. Payment environment: %1$s. Plans available: %2$d. Matching payment options: %3$d.', 'botsubscription-checkout' ),
+				__( 'Connection verified. Payment environment: %1$s. Plans available: %2$d. Matching payment options: %3$d.', 'botsubscription' ),
 				$mode,
 				$plan_count,
 				$account_count
@@ -652,7 +653,7 @@ final class AdminPage {
 			if ( $without_chats > 0 ) {
 				$message .= ' ' . sprintf(
 					/* translators: %d: number of plans with no enabled chat targets. */
-					__( 'Plans without chat access: %d. If you sell chat access, enable a Telegram group, channel or Discord role in BotSubscription and check the plan’s targets.', 'botsubscription-checkout' ),
+					__( 'Plans without chat access: %d. If you sell chat access, enable a Telegram group, channel or Discord role in BotSubscription and check the plan’s targets.', 'botsubscription' ),
 					$without_chats
 				);
 			}
@@ -660,79 +661,79 @@ final class AdminPage {
 		}
 
 		if ( 401 === $http || in_array( $code, array( 'UNAUTHORIZED', 'INVALID_API_KEY', 'API_KEY_INVALID' ), true ) ) {
-			return __( 'The API key was rejected. Confirm that it is active and was copied in full.', 'botsubscription-checkout' );
+			return __( 'The API key was rejected. Confirm that it is active and was copied in full.', 'botsubscription' );
 		}
 
 		if ( 'reconciliation' === (string) $settings['last_health_check_stage'] && 403 === $http ) {
-			return __( 'The API key is valid but restricted. Checkout requires unrestricted payment reconciliation access so pending purchases can be recovered safely.', 'botsubscription-checkout' );
+			return __( 'The API key is valid but restricted. Checkout requires unrestricted payment reconciliation access so pending purchases can be recovered safely.', 'botsubscription' );
 		}
 
 		if ( 403 === $http || in_array( $code, array( 'FORBIDDEN', 'INSUFFICIENT_SCOPE' ), true ) ) {
 			return sprintf(
 				/* translators: %s: connection validation stage. */
-				__( 'The API key was recognized but does not have permission to read %s.', 'botsubscription-checkout' ),
+				__( 'The API key was recognized but does not have permission to read %s.', 'botsubscription' ),
 				$stage
 			);
 		}
 
 		if ( 404 === $http ) {
-			return __( 'The project could not be found, or this API key cannot access it.', 'botsubscription-checkout' );
+			return __( 'The project could not be found, or this API key cannot access it.', 'botsubscription' );
 		}
 
 		if ( 429 === $http || 'RATE_LIMITED' === $code ) {
-			return __( 'BotSubscription temporarily rate-limited the connection check. Wait briefly and try again.', 'botsubscription-checkout' );
+			return __( 'BotSubscription temporarily rate-limited the connection check. Wait briefly and try again.', 'botsubscription' );
 		}
 
 		if ( 'UPSTREAM_UNAVAILABLE' === $code ) {
-			return __( 'This WordPress server could not reach BotSubscription. Check DNS, firewall, TLS, and outbound HTTPS access.', 'botsubscription-checkout' );
+			return __( 'This WordPress server could not reach BotSubscription. Check DNS, firewall, TLS, and outbound HTTPS access.', 'botsubscription' );
 		}
 
 		if ( 'UPSTREAM_TIMEOUT' === $code ) {
-			return __( 'The connection to BotSubscription timed out. Check outbound HTTPS access and try again.', 'botsubscription-checkout' );
+			return __( 'The connection to BotSubscription timed out. Check outbound HTTPS access and try again.', 'botsubscription' );
 		}
 
 		if ( 'UPSTREAM_DNS_FAILURE' === $code ) {
-			return __( 'This WordPress server could not resolve the BotSubscription API hostname. Check DNS configuration.', 'botsubscription-checkout' );
+			return __( 'This WordPress server could not resolve the BotSubscription API hostname. Check DNS configuration.', 'botsubscription' );
 		}
 
 		if ( 'UPSTREAM_TLS_FAILURE' === $code ) {
-			return __( 'This WordPress server could not verify the BotSubscription TLS certificate. Check the host certificate store and HTTPS inspection rules.', 'botsubscription-checkout' );
+			return __( 'This WordPress server could not verify the BotSubscription TLS certificate. Check the host certificate store and HTTPS inspection rules.', 'botsubscription' );
 		}
 
 		if ( 'UPSTREAM_CONNECTION_FAILED' === $code ) {
-			return __( 'This WordPress server could not open a connection to BotSubscription. Check outbound firewall and proxy rules.', 'botsubscription-checkout' );
+			return __( 'This WordPress server could not open a connection to BotSubscription. Check outbound firewall and proxy rules.', 'botsubscription' );
 		}
 
 		if ( 'CREDENTIAL_DECRYPTION_FAILED' === $code ) {
-			return __( 'The saved API key can no longer be decrypted. Remove the locked credentials, then connect the project again.', 'botsubscription-checkout' );
+			return __( 'The saved API key can no longer be decrypted. Remove the locked credentials, then connect the project again.', 'botsubscription' );
 		}
 
 		if ( 1 === preg_match( '/(?:MALFORMED|INVALID|INCONSISTENT|RESPONSE_TOO_LARGE|CATALOG_LIMIT)/', $code ) ) {
 			return sprintf(
 				/* translators: %s: connection validation stage. */
-				__( 'BotSubscription returned unexpected data while validating %s. Share the request ID below with support.', 'botsubscription-checkout' ),
+				__( 'BotSubscription returned unexpected data while validating %s. Share the request ID below with support.', 'botsubscription' ),
 				$stage
 			);
 		}
 
 		return sprintf(
 			/* translators: %s: connection validation stage. */
-			__( 'The connection failed while validating %s. The safe diagnostic details below identify the failure.', 'botsubscription-checkout' ),
+			__( 'The connection failed while validating %s. The safe diagnostic details below identify the failure.', 'botsubscription' ),
 			$stage
 		);
 	}
 
 	private function stage_label( string $stage ): string {
 		return match ( $stage ) {
-			'health'            => __( 'API health', 'botsubscription-checkout' ),
-			'plans'             => __( 'project plans', 'botsubscription-checkout' ),
-			'merchant_accounts' => __( 'merchant accounts', 'botsubscription-checkout' ),
-			'environment'       => __( 'project payment environment', 'botsubscription-checkout' ),
-			'reconciliation'    => __( 'unrestricted payment reconciliation', 'botsubscription-checkout' ),
-			'customer_login'    => __( 'customer login platform discovery', 'botsubscription-checkout' ),
-			'complete'          => __( 'complete', 'botsubscription-checkout' ),
-			'local'             => __( 'local credential storage', 'botsubscription-checkout' ),
-			default             => __( 'not started', 'botsubscription-checkout' ),
+			'health'            => __( 'API health', 'botsubscription' ),
+			'plans'             => __( 'project plans', 'botsubscription' ),
+			'merchant_accounts' => __( 'merchant accounts', 'botsubscription' ),
+			'environment'       => __( 'project payment environment', 'botsubscription' ),
+			'reconciliation'    => __( 'unrestricted payment reconciliation', 'botsubscription' ),
+			'customer_login'    => __( 'customer login platform discovery', 'botsubscription' ),
+			'complete'          => __( 'complete', 'botsubscription' ),
+			'local'             => __( 'local credential storage', 'botsubscription' ),
+			default             => __( 'not started', 'botsubscription' ),
 		};
 	}
 
@@ -769,8 +770,8 @@ final class AdminPage {
 		return $length >= 20 && $length <= 512 && 0 === preg_match( '/[\x00-\x20\x7f]/', $value );
 	}
 
-	private function bounded_days( mixed $value ): int {
-		return max( 4, min( 30, absint( $value ) ) );
+	private function bounded_days( int $value ): int {
+		return max( 4, min( 30, $value ) );
 	}
 
 	private function action_form( string $action, string $label, string $button_class ): void {

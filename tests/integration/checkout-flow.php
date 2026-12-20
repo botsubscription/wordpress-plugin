@@ -6,7 +6,9 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
 
 use BotSubscription\Checkout\Config\ApiConfiguration;
 use BotSubscription\Checkout\Config\PluginConfiguration;
+use BotSubscription\Checkout\Security\PublicSession;
 use BotSubscription\Checkout\Security\SecretProtector;
+use BotSubscription\Checkout\Storage\OptionRepository;
 use BotSubscription\Checkout\Storage\Schema;
 
 global $wpdb;
@@ -493,6 +495,13 @@ $assert( is_array( $auth_context_data ) && 43 === strlen( (string) ( $auth_conte
 $assert( isset( $_COOKIE[ $cookie_name ] ), 'authentication context creates an HttpOnly browser-session cookie' );
 $initial_public_token = (string) $_COOKIE[ $cookie_name ];
 $initial_csrf         = (string) $auth_context_data['csrf_token'];
+$browser_session      = new PublicSession( new OptionRepository() );
+foreach ( array( array( $initial_public_token ), $initial_public_token . "\n" ) as $invalid_cookie ) {
+	$_COOKIE[ $cookie_name ] = $invalid_cookie;
+	$assert( null === $browser_session->current(), 'malformed cookies cannot identify a session' );
+}
+$_COOKIE[ $cookie_name ] = $initial_public_token;
+$assert( $initial_public_token === $browser_session->current(), 'valid cookies retain their exact value' );
 
 $unauthenticated_bootstrap = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/bootstrap' ) );
 $unauthenticated_data      = $unauthenticated_bootstrap->get_data()['data'] ?? null;
@@ -817,11 +826,12 @@ foreach ( array( 'pending', 'authorized' ) as $mode ) {
 	$observed = rest_do_request( $status_request )->get_data()['data'];
 	if ( 'pending' === $mode ) {
 		$assert( 'action_required' === $observed['status'] && $create_data['action'] === $observed['action'], 'pending status without a URL retains the encrypted hosted checkout action' );
-		$assert( ! $observed['can_cancel'] && ! array_key_exists( 'can_resume', $observed ), 'pending checkout hides unsupported payment actions by default' );
+		$assert( ! array_key_exists( 'can_cancel', $observed ) && ! array_key_exists( 'can_resume', $observed ), 'pending Stripe checkout exposes no manual cancellation or resume operation' );
 		$reload = rest_do_request( $status_request )->get_data()['data'];
 		$assert( $create_data['action'] === $reload['action'], 'an immediate reload keeps the hosted link' );
 	} else {
 		$assert( 'pending' === $observed['status'] && 'none' === $observed['action']['type'] && ! isset( $observed['replacement'] ), 'authorization removes the previous payment link and prevents replacement' );
+		$assert( ! array_key_exists( 'can_cancel', $observed ), 'a Stripe hold has no cancellation control' );
 	}
 }
 $mode = 'hosted';
@@ -988,7 +998,6 @@ $assert(
 
 require __DIR__ . '/payment-method-flow.php';
 require __DIR__ . '/razorpay-flow.php';
-add_filter( 'botsubscription_checkout_hosted_actions', '__return_true' );
 require __DIR__ . '/resume-flow.php';
 require __DIR__ . '/coupon-preview-flow.php';
 require __DIR__ . '/entitlement-flow.php';
@@ -997,7 +1006,6 @@ require __DIR__ . '/chat-access-flow.php';
 require __DIR__ . '/billing-service-flow.php';
 require __DIR__ . '/billing-controller-flow.php';
 require __DIR__ . '/topup-flow.php';
-remove_filter( 'botsubscription_checkout_hosted_actions', '__return_true' );
 require __DIR__ . '/attempt-concurrency.php';
 
 $_COOKIE[ $cookie_name ] = str_repeat( 'A', 43 );

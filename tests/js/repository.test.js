@@ -51,7 +51,8 @@ test('source export includes the current publishable files and rejects unexpecte
 test('the integration site mounts only a disposable runtime or archive on loopback', () => {
 	const script = fs.readFileSync(path.join(root, 'tests/integration/run-wordpress.sh'), 'utf8');
 	assert.ok(script.includes('-p "127.0.0.1:${port}:80"'));
-	assert.ok(script.includes('${tmp_dir}/plugin:/var/www/html/wp-content/plugins/botsubscription-checkout:ro'));
+	assert.ok(script.includes('${tmp_dir}/plugin:/var/www/html/wp-content/plugins/botsubscription:ro'));
+	assert.doesNotMatch(script, /wp_cli plugin (?:de)?activate botsubscription-checkout\b/);
 	assert.ok(script.includes('${tmp_dir}/plugin.zip:/release/plugin.zip:ro'));
 	assert.doesNotMatch(script, /\$\{root_dir\}:|\$\{release_dir\}:|--admin_password=synthetic/);
 });
@@ -77,7 +78,7 @@ test('release packaging excludes development-only paths', () => {
 	assert.ok(script.includes('scripts/export-source.js" --plugin'));
 	assert.match(script, /rm -f "\$\{archive\}" "\$\{archive\}\.sha256"[\s\S]+export-source\.js" --plugin/);
 	const docs = ['setup.md', 'operations.md', 'troubleshooting.md', 'privacy.md', 'customization.md'];
-	for (const file of ['LICENSE', 'botsubscription-checkout.php', 'uninstall.php', 'readme.txt', 'CHANGELOG.md',
+	for (const file of ['LICENSE', 'botsubscription.php', 'uninstall.php', 'readme.txt', 'CHANGELOG.md',
 		'assets/css/pass.svg', 'blocks/checkout/block.json', 'blocks/checkout/editor.js', 'includes/Plugin.php', 'templates/checkout.php',
 		...docs.map(name => 'docs/' + name)]) {
 		assert.ok(isPluginFile(file), file);
@@ -128,7 +129,7 @@ test('plugin text excludes em dashes and local home directories', () => {
 });
 
 test('release-facing version declarations remain consistent', () => {
-	const bootstrap = fs.readFileSync(path.join(root, 'botsubscription-checkout.php'), 'utf8');
+	const bootstrap = fs.readFileSync(path.join(root, 'botsubscription.php'), 'utf8');
 	const readme = fs.readFileSync(path.join(root, 'readme.txt'), 'utf8');
 	const packageData = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 	const composerData = JSON.parse(fs.readFileSync(path.join(root, 'composer.json'), 'utf8'));
@@ -143,12 +144,36 @@ test('release-facing version declarations remain consistent', () => {
 	assert.equal(packageData.version, headerVersion);
 	assert.equal(composerData.version, headerVersion);
 	assert.equal(blockData.version, headerVersion);
+	assert.equal(blockData.textdomain, 'botsubscription');
+	assert.equal(packageData.name, 'botsubscription');
+	assert.equal(blockData.name, 'botsubscription/checkout');
+});
+
+test('directory metadata keeps the installed plugin identity and discloses every API origin', () => {
+	const readme = fs.readFileSync(path.join(root, 'readme.txt'), 'utf8');
+	const bootstrap = fs.readFileSync(path.join(root, 'botsubscription.php'), 'utf8');
+	const config = fs.readFileSync(path.join(root, 'includes/Config/ApiConfiguration.php'), 'utf8');
+	const name = bootstrap.match(/^ \* Plugin Name: (.+)$/m)?.[1];
+	assert.equal(name, 'BotSubscription');
+	assert.equal(readme.split('\n')[0], `=== ${name} ===`);
+	assert.match(bootstrap, /^ \* Author URI: https:\/\/botsubscription\.com\/$/m);
+	assert.match(bootstrap, /^ \* Text Domain: botsubscription$/m);
+	const external = readme.split('= External services =')[1]?.split('== Installation ==')[0];
+	assert.ok(external);
+	const origins = config.match(/https:\/\/api\d*\.botsubscription\.com/g);
+	assert.ok(origins?.length);
+	for (const origin of origins) {
+		assert.ok(external.includes(origin), origin);
+	}
+	for (const policy of ['terms-of-service', 'privacy-policy']) {
+		assert.ok(external.includes('https://docs.botsubscription.com/policies/' + policy));
+	}
 });
 
 test('every package declaration names the same license', () => {
 	const license = fs.readFileSync(path.join(root, 'LICENSE'));
 	assert.equal(createHash('sha256').update(license).digest('hex'), 'edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6');
-	const bootstrap = fs.readFileSync(path.join(root, 'botsubscription-checkout.php'), 'utf8');
+	const bootstrap = fs.readFileSync(path.join(root, 'botsubscription.php'), 'utf8');
 	const readme = fs.readFileSync(path.join(root, 'readme.txt'), 'utf8');
 	const gplUri = 'https://www.gnu.org/licenses/gpl-2.0.html';
 

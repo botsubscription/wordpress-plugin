@@ -1459,22 +1459,27 @@ async function managerHarness() {
 	return h;
 }
 
-test('the method dialog restores focus on cancel and confirms the selected merchant just once', async () => {
-	const h = await managerHarness();
+function enableDialog(h, panel) {
 	const create = h.context.document.createElement;
 	h.window.confirm = () => { throw new Error('Unexpected browser prompt'); };
-	h.setup.isConnected = true;
 	h.context.document.createElement = tag => {
 		const el = create(tag);
+		el.append = (...children) => el.children.push(...children);
 		if (tag === 'dialog') {
 			el.showModal = () => { el.open = true; };
-			el.remove = () => { h.manager.children = h.manager.children.filter(item => item !== el); };
+			el.remove = () => { panel.children = panel.children.filter(item => item !== el); };
 			el.close = () => { el.open = false; el.onClose(); };
 			const listen = el.addEventListener;
 			el.addEventListener = (name, handler) => listen.call(el, name === 'close' ? 'onClose' : name, handler);
 		}
 		return el;
 	};
+}
+
+test('the method dialog restores focus on cancel and confirms the selected merchant just once', async () => {
+	const h = await managerHarness();
+	h.setup.isConnected = true;
+	enableDialog(h, h.manager);
 	h.setup.click();
 	const dialog = h.manager.querySelector('dialog');
 	assert.equal(dialog.open, true);
@@ -2070,66 +2075,20 @@ test('independent requests cannot cancel a saved-method mutation', async () => {
 	assert.equal(h.timers.size, 0);
 });
 
-test('declining payment cancellation leaves the hosted payment and polling unchanged', async () => {
-	const h = harness();
-	h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
-	h.checkout.attempt = { attempt_id: id, status: 'action_required', poll_after: 5, can_cancel: true, action: { type: 'redirect', url: 'https://payments.example/hosted' } };
-	h.window.confirm = () => false;
-	h.checkout.renderAttempt();
-	const timer = h.checkout.pollTimer;
-	h.checkout.request = async () => { throw new Error('Cancellation was not confirmed'); };
-	const button = h.content.children.find(item => item.attributes['data-checkout-cancel']);
-	await button.click();
-	assert.deepEqual(hostedPaymentLinks(h.content), ['https://payments.example/hosted']);
-	assert.equal(h.checkout.pollTimer, timer);
-	assert.equal(button.disabled, false);
-	h.checkout.stopPolling();
-});
-
-test('confirmed cancellation sends one request and trusts completion over local cancellation intent', async () => {
-	for (const status of ['completed', 'expired']) {
-		const h = harness();
-		h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
-		h.checkout.attempt = { attempt_id: id, status: 'action_required', poll_after: 5, can_cancel: true, action: { type: 'redirect', url: 'https://payments.example/hosted' } };
-		h.window.confirm = () => true;
-		h.checkout.renderAttempt();
-		const requests = [];
-		let resolve;
-		h.checkout.request = (path, options) => { requests.push({ path, options }); return new Promise(done => { resolve = done; }); };
-		const button = h.content.children.find(item => item.attributes['data-checkout-cancel']);
-		const pending = button.click();
-		await button.click();
-		await h.checkout.refreshAttempt(id);
-		assert.equal(requests.length, 1);
-		assert.equal(requests[0].path, '/attempts/' + id + '/cancel');
-		assert.equal(requests[0].options.method, 'POST');
-		assert.deepEqual(JSON.parse(requests[0].options.body), { confirmed: true });
-		resolve({ data: { attempt_id: id, status, poll_after: null, can_cancel: false, action: { type: 'none' } } });
-		await pending;
-		assert.equal(h.checkout.state, status);
-		assert.equal(h.content.children.some(item => item.href), false);
-		assert.equal(h.timers.size, 0);
+test('payment status never offers cancellation, including for cached attempts and paused polls', () => {
+	for (const request_type of ['plan', 'balance']) {
+		for (const poll_after of [5, null]) {
+			const h = harness();
+			h.checkout.bootstrapData = { polling_timeout_seconds: 600, authentication: { authenticated: true } };
+			h.checkout.attempt = { attempt_id: id, request_type, status: 'action_required', poll_after, can_cancel: true, action: { type: 'redirect', provider: 'stripe', url: 'https://payments.example/hosted' } };
+			h.checkout.renderAttempt();
+			const panel = h.checkout.paymentContent();
+			assert.deepEqual(hostedPaymentLinks(panel), ['https://payments.example/hosted']);
+			assert.equal(panel.children.some(item => item.attributes['data-checkout-cancel']), false);
+			assert.ok(panel.children.some(item => item.attributes['data-checkout-refresh']));
+			h.checkout.stopPolling();
+		}
 	}
-});
-
-test('unconfirmed cancellation preserves the hosted action and enforces retry delay', async () => {
-	const h = harness();
-	h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
-	const attempt = { attempt_id: id, status: 'action_required', poll_after: 5, can_cancel: true, action: { type: 'redirect', url: 'https://payments.example/hosted' } };
-	h.checkout.attempt = attempt;
-	h.window.confirm = () => true;
-	h.checkout.renderAttempt();
-	let calls = 0;
-	h.checkout.request = async () => { calls++; throw Object.assign(new Error('Cancellation not confirmed'), { status: 409, retryAfter: 30 }); };
-	const button = h.content.children.find(item => item.attributes['data-checkout-cancel']);
-	await button.click();
-	await button.click();
-	assert.equal(calls, 1);
-	assert.equal(h.checkout.attempt, attempt);
-	assert.deepEqual(hostedPaymentLinks(h.content), ['https://payments.example/hosted']);
-	assert.equal(h.checkout.state, machine.STATES.ACTION_REQUIRED);
-	assert.equal(button.disabled, true);
-	h.checkout.stopPolling();
 });
 
 test('explicit payment status keeps navigation and never sends the buyer to the provider automatically', async () => {
@@ -2156,39 +2115,6 @@ test('explicit payment status keeps navigation and never sends the buyer to the 
 	h.checkout.stopPolling();
 });
 
-test('failed cancellation preserves a manual polling pause while enabling only a deliberate retry', async () => {
-	for (const status of [409, 504]) {
-		const h = harness();
-		h.window.confirm = () => true;
-		h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
-		h.checkout.attempt = { attempt_id: id, status: 'action_required', poll_after: null, can_cancel: true, action: { type: 'redirect', url: 'https://payments.example/hosted' } };
-		h.checkout.renderAttempt();
-		const requests = [];
-		h.checkout.request = async (path, options) => {
-			requests.push({ path, options });
-			throw Object.assign(new Error('Cancellation unavailable'), { status, retryAfter: 30 });
-		};
-		const button = h.content.children.find(item => item.attributes['data-checkout-cancel']);
-		await button.click();
-		assert.equal(h.checkout.pollTimer, null);
-		assert.equal(h.checkout.attempt.poll_after, null);
-		assert.equal(button.disabled, true);
-		await button.click();
-		assert.equal(requests.length, 1);
-		const timer = Array.from(h.checkout.readControlTimers)[0];
-		vm.runInContext('Date.now = function () { return 9999999999999; };', h.context);
-		h.timers.get(timer)();
-		assert.equal(button.disabled, false);
-		assert.equal(h.checkout.pollTimer, null);
-		assert.equal(requests.length, 1);
-		assert.equal(requests[0].options.method, 'POST');
-		assert.equal(requests[0].path, '/attempts/' + id + '/cancel');
-		await button.click();
-		assert.equal(requests.length, 2);
-		assert.equal(h.checkout.pollTimer, null);
-		h.checkout.stopPolling();
-	}
-});
 
 test('manual checks respect backoff on stale WordPress reads and rate limits', async () => {
 	const h = harness();
@@ -2468,7 +2394,7 @@ test('a cancel return checks the order once and restores the ordinary form unles
 		h.checkout.request = async path => {
 			requests.push(path);
 			return { data: path === '/bootstrap' ? data : { attempt_id: id, request_type: 'plan', status, poll_after: 5,
-				action: { type: 'redirect', url: 'https://payments.example/order' }, replacement: { plan_id: 'p', merchant_account_id: 'merchant' } } };
+				can_cancel: true, action: { type: 'redirect', provider: 'stripe', url: 'https://payments.example/order' }, replacement: { plan_id: 'p', merchant_account_id: 'merchant' } } };
 		};
 		let form;
 		h.checkout.renderPurchaseForm = (...args) => { form = args; };

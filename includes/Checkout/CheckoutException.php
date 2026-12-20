@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace BotSubscription\Checkout\Checkout;
 
+use BotSubscription\Checkout\Api\ApiResponse;
 use RuntimeException;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -24,6 +25,11 @@ final class CheckoutException extends RuntimeException {
 
 	public function error_code(): string {
 		return $this->error_code;
+	}
+
+	public static function reject_response( ApiResponse $response, string $message, string $code ): never {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The REST controller maps the error code and request ID to JSON.
+		throw new self( $message, $code, 502, null, $response->request_id() );
 	}
 
 	public function http_status(): int {

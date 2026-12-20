@@ -2,12 +2,12 @@
   "$schema": "https://schemas.wp.org/trunk/block.json",
   "apiVersion": 3,
   "name": "botsubscription/checkout",
-  "version": "0.7.1",
+  "version": "1.0.0",
   "title": "BotSubscription Checkout",
   "category": "widgets",
   "icon": "cart",
   "description": "Publish the checkout for this site's BotSubscription project.",
-  "textdomain": "botsubscription-checkout",
+  "textdomain": "botsubscription",
   "attributes": {
     "compact": {
       "type": "boolean",

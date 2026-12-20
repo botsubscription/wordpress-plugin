@@ -89,15 +89,6 @@ final class PublicController {
 				'permission_callback' => '__return_true',
 			)
 		);
-		register_rest_route(
-			PluginConfiguration::REST_NAMESPACE,
-			'/attempts/(?P<attempt_id>[0-9a-fA-F-]{36})/cancel',
-			array(
-				'methods'             => 'POST',
-				'callback'            => array( $this, 'cancel_attempt' ),
-				'permission_callback' => '__return_true',
-			)
-		);
 		foreach (
 			array(
 				'coupon-preview'  => 'coupon_preview',
@@ -252,7 +243,7 @@ final class PublicController {
 					$data['login_readiness'] = array(
 						'code'                => 'WEBSITE_PENDING',
 						'blocked'             => true,
-						'message'             => __( 'Checkout is waiting for website verification. Please try again later.', 'botsubscription-checkout' ),
+						'message'             => __( 'Checkout is waiting for website verification. Please try again later.', 'botsubscription' ),
 						'request_id'          => '',
 						'retry_after_seconds' => 0,
 					);
@@ -465,35 +456,6 @@ final class PublicController {
 		}
 	}
 
-	public function cancel_attempt( WP_REST_Request $request ): WP_REST_Response|WP_Error {
-		$session = $this->auth_mutation_session( $request );
-		if ( $session instanceof WP_Error ) {
-			return $session;
-		}
-		$input = $request->get_json_params();
-		if ( strlen( $request->get_body() ) > 1024 || ! is_array( $input ) || ! $this->valid_input_keys( $input, array( 'confirmed' ) ) || true !== ( $input['confirmed'] ?? null ) ) {
-			return $this->error( 'INVALID_REQUEST', 400 );
-		}
-		$hash        = $this->session->hash( $session );
-		$retry_after = $this->rate_limiter->consume( $hash, 'cancel', 1, 10 );
-		if ( null !== $retry_after ) {
-			return $this->error( 'RATE_LIMITED', 429, $retry_after );
-		}
-		try {
-			$customer = $this->auth->require_context( $hash );
-			return $this->response( $this->attempts->cancel( (string) $request->get_param( 'attempt_id' ), $hash, $customer ) );
-		} catch ( ApiException $exception ) {
-			$this->log_api_error( 'attempt_cancel_failed', $exception );
-			return $this->api_error( $exception );
-		} catch ( CheckoutException $exception ) {
-			return $this->checkout_error( $exception );
-		} catch ( AuthException $exception ) {
-			return $this->auth_error( $exception );
-		} catch ( Throwable $exception ) {
-			$this->logger->debug( 'attempt_cancel_local_failure', array( 'error_type' => get_class( $exception ) ) );
-			return $this->error( 'CANCEL_UNAVAILABLE', 503 );
-		}
-	}
 
 	public function coupon_preview( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 		return $this->customer_read( $request, 'coupon_preview' );
@@ -978,59 +940,58 @@ final class PublicController {
 
 	private function message( string $code ): string {
 		return match ( $code ) {
-			'DUPLICATE_ACTIVE_MEMBERSHIP', 'DUPLICATE_ACTIVE_SUBSCRIPTION' => __( 'You already have access to this plan. Open your membership to see your chats or choose a different plan.', 'botsubscription-checkout' ),
-			'PURCHASE_IN_PROGRESS' => __( 'You already started a payment for this plan. Finish that payment, or choose another plan.', 'botsubscription-checkout' ),
-			'RENEWAL_IN_PROGRESS' => __( 'A renewal payment is being retried. Check your membership before trying to pay again.', 'botsubscription-checkout' ),
-			'INVALID_CHAT_IDENTIFIER', 'CHAT_TARGET_UNAVAILABLE', 'INVALID_CHAT_RESPONSE' => __( 'Chat access could not be verified. Refresh Memberships and try again.', 'botsubscription-checkout' ),
-			'BILLING_NOT_AVAILABLE' => __( 'Billing details are not available on this site.', 'botsubscription-checkout' ),
-			'INVALID_BILLING_INPUT' => __( 'Check the billing fields and enter valid values.', 'botsubscription-checkout' ),
-			'INVALID_BILLING_RESPONSE' => __( 'Billing details could not be verified. Please refresh them.', 'botsubscription-checkout' ),
-			'BILLING_UPDATE_UNCONFIRMED' => __( 'Your billing changes could not be confirmed. Refresh billing details before trying to save again.', 'botsubscription-checkout' ),
-			'INVALID_TOPUP_AMOUNT' => __( 'Enter an amount above 0 and up to 10,000, such as 25.50.', 'botsubscription-checkout' ),
-			'INVALID_SAVE_CONSENT' => __( 'Choose whether to save this payment method for future payments.', 'botsubscription-checkout' ),
-			'QUOTE_STALE' => __( 'The amount has changed. Check the new amount before you try again.', 'botsubscription-checkout' ),
-			'INVALID_ACCOUNT_RESPONSE' => __( 'Your account details could not be verified. Please try again.', 'botsubscription-checkout' ),
-			'RESUME_UNAVAILABLE', 'RESUME_NOT_AVAILABLE', 'PAYMENT_RESUME_UNAVAILABLE' => __( 'We couldn’t reopen this payment. Check payment status before you start a new payment.', 'botsubscription-checkout' ),
-			'CANCEL_UNAVAILABLE', 'CANCEL_NOT_AVAILABLE', 'PAYMENT_CANCELLATION_UNAVAILABLE', 'PAYMENT_CANCELLATION_UNCONFIRMED' => __( 'We couldn’t confirm the cancellation. Check payment status before you start a new payment.', 'botsubscription-checkout' ),
-			'CUSTOMER_READ_UNAVAILABLE', 'INVALID_ENTITLEMENT_RESPONSE' => __( 'Your account information could not be refreshed. Please try again.', 'botsubscription-checkout' ),
-			'INVALID_COUPON_RESPONSE' => __( 'We couldn’t check this coupon code right now. It will be checked when you continue to payment.', 'botsubscription-checkout' ),
-			'PAYMENT_METHOD_RETURN_URL_INVALID' => __( 'Saving a payment method isn’t available on this site right now. Please contact the site owner.', 'botsubscription-checkout' ),
-			'PAYMENT_METHOD_INVALID' => __( 'This saved payment method can’t be used with the selected payment option. Choose “Use another card or account” instead.', 'botsubscription-checkout' ),
-			'PAYMENT_METHOD_SAVE_NOT_SUPPORTED', 'MANAGED_PAYMENTS_PROVIDER_OWNED' => __( 'This payment provider can’t save a payment method here. You can still pay with it at checkout.', 'botsubscription-checkout' ),
-			'INVALID_PAYMENT_METHODS_RESPONSE', 'PAYMENT_METHOD_SETUP_UNCERTAIN', 'PAYMENT_METHOD_REMOVAL_UNCERTAIN' => __( 'We couldn’t confirm this change. Refresh your saved payment methods before you try again.', 'botsubscription-checkout' ),
-			'IDEMPOTENCY_CONFLICT', 'REPLAY_UNVERIFIABLE' => __( 'A payment was already started from this checkout. Check payment status before you pay again, so you aren’t charged twice.', 'botsubscription-checkout' ),
-			'REQUIREMENTS_UNAVAILABLE' => __( 'This payment option isn’t loading right now. Choose another one or try again later.', 'botsubscription-checkout' ),
-			'NO_SETTLEMENT_CURRENCIES' => __( 'The payment provider has no currencies available right now. Please try again later or contact the site owner.', 'botsubscription-checkout' ),
-			'WEBSITE_PENDING' => __( 'Checkout is waiting for website verification. Please try again later.', 'botsubscription-checkout' ),
-			'CONFIGURATION_REQUIRED', 'PROJECT_NOT_CONFIGURED' => __( 'Checkout is not configured on this site.', 'botsubscription-checkout' ),
-			'HTTPS_REQUIRED' => __( 'Checkout requires HTTPS on this site.', 'botsubscription-checkout' ),
-			'CSRF_CHECK_FAILED', 'SESSION_REQUIRED' => __( 'Your checkout session could not be verified. Refresh the page and try again.', 'botsubscription-checkout' ),
-			'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_INVALID' => __( 'Please log in to continue.', 'botsubscription-checkout' ),
-			'INVALID_LOGIN_PLATFORM', 'LOGIN_PLATFORM_NOT_AVAILABLE' => __( 'The selected login option is not available on this site.', 'botsubscription-checkout' ),
-			'LOGIN_REDIRECT_NOT_ALLOWED', 'LOGIN_RETURN_URL_UNAVAILABLE' => __( 'Login isn’t set up for this site yet. Please contact the site owner.', 'botsubscription-checkout' ),
-			'LOGIN_INITIALIZATION_REJECTED' => __( 'Login could not start. Try again when the button becomes available. If this continues, share the support reference with the site owner.', 'botsubscription-checkout' ),
-			'LOGIN_EXPIRED' => __( 'This login link expired or was already used. Start login again.', 'botsubscription-checkout' ),
-			'LOGIN_RESTART_REQUIRED', 'LOGIN_UNAVAILABLE', 'LOGIN_CLIENT_INVALID', 'INVALID_LOGIN_RESPONSE', 'INVALID_EXCHANGE_RESPONSE', 'INVALID_SESSION_RESPONSE' => __( 'Customer login could not be completed. Start login again in a moment.', 'botsubscription-checkout' ),
-			'LOGOUT_RETRY_REQUIRED' => __( 'We couldn’t log you out. Please try again.', 'botsubscription-checkout' ),
-			'ACCOUNT_UNAVAILABLE', 'ACCOUNT_LINK_REQUIRED' => __( 'Your account needs attention before you can check out. Please contact the site owner.', 'botsubscription-checkout' ),
-			'INVALID_REQUEST', 'REQUEST_TOO_LARGE' => __( 'The checkout request is invalid. Refresh the page and try again.', 'botsubscription-checkout' ),
-			'PLAN_NOT_AVAILABLE' => __( 'The selected plan is no longer available.', 'botsubscription-checkout' ),
-			'MERCHANT_ACCOUNT_NOT_AVAILABLE', 'MERCHANT_ACCOUNT_NOT_ALLOWED' => __( 'The selected payment option is no longer available.', 'botsubscription-checkout' ),
-			'PAYMENT_GATEWAY_UNAVAILABLE' => __( 'This payment option is unavailable. Choose another option or contact the site owner with the support reference.', 'botsubscription-checkout' ),
-			'ENVIRONMENT_MISMATCH' => __( 'This payment option isn’t available on this site right now. Choose another one or contact the site owner.', 'botsubscription-checkout' ),
-			'INVALID_PAYMENT_ENVIRONMENT' => __( 'This payment option couldn’t be checked. Please contact the site owner.', 'botsubscription-checkout' ),
-			'PAYMENT_RETURN_URL_NOT_ALLOWED' => __( 'This payment option isn’t set up for this site yet. Please contact the site owner.', 'botsubscription-checkout' ),
-			'INVALID_EMAIL' => __( 'Enter a valid email address.', 'botsubscription-checkout' ),
-			'INVALID_CURRENCY', 'CURRENCY_NOT_AVAILABLE', 'CURRENCY_NOT_SUPPORTED' => __( 'The selected currency is not available.', 'botsubscription-checkout' ),
-			'NETWORK_NOT_SUPPORTED', 'INVALID_CHECKOUT_OPTION' => __( 'The selected payment network is not available.', 'botsubscription-checkout' ),
-			'INVALID_PAYMENT_TYPE', 'PAYMENT_TYPE_NOT_SUPPORTED' => __( 'The selected payment type is not available for this payment option.', 'botsubscription-checkout' ),
-			'INVALID_COUPON_CODE' => __( 'Enter a valid coupon code.', 'botsubscription-checkout' ),
-			'COUPON_NOT_APPLICABLE' => __( 'This coupon cannot be applied to the selected plan.', 'botsubscription-checkout' ),
-			'ATTEMPT_NOT_FOUND' => __( 'We can’t find this payment in this browser. If you started it on another device or browser, check it there.', 'botsubscription-checkout' ),
-			'UPSTREAM_UNAVAILABLE', 'MALFORMED_RESPONSE', 'INVALID_RESPONSE_SHAPE', 'INVALID_CHECKOUT_RESPONSE', 'RESPONSE_TOO_LARGE' => __( 'Checkout is temporarily unavailable. Please try again.', 'botsubscription-checkout' ),
-			'UNAUTHORIZED', 'FORBIDDEN' => __( 'Checkout isn’t available on this site right now. Please contact the site owner.', 'botsubscription-checkout' ),
-			'RATE_LIMITED', 'UPSTREAM_ERROR' => __( 'Checkout is temporarily busy. Please wait and try again.', 'botsubscription-checkout' ),
-			default => __( 'Checkout could not complete this request. Please try again.', 'botsubscription-checkout' ),
+			'DUPLICATE_ACTIVE_MEMBERSHIP', 'DUPLICATE_ACTIVE_SUBSCRIPTION' => __( 'You already have access to this plan. Open your membership to see your chats or choose a different plan.', 'botsubscription' ),
+			'PURCHASE_IN_PROGRESS' => __( 'You already started a payment for this plan. Finish that payment, or choose another plan.', 'botsubscription' ),
+			'RENEWAL_IN_PROGRESS' => __( 'A renewal payment is being retried. Check your membership before trying to pay again.', 'botsubscription' ),
+			'INVALID_CHAT_IDENTIFIER', 'CHAT_TARGET_UNAVAILABLE', 'INVALID_CHAT_RESPONSE' => __( 'Chat access could not be verified. Refresh Memberships and try again.', 'botsubscription' ),
+			'BILLING_NOT_AVAILABLE' => __( 'Billing details are not available on this site.', 'botsubscription' ),
+			'INVALID_BILLING_INPUT' => __( 'Check the billing fields and enter valid values.', 'botsubscription' ),
+			'INVALID_BILLING_RESPONSE' => __( 'Billing details could not be verified. Please refresh them.', 'botsubscription' ),
+			'BILLING_UPDATE_UNCONFIRMED' => __( 'Your billing changes could not be confirmed. Refresh billing details before trying to save again.', 'botsubscription' ),
+			'INVALID_TOPUP_AMOUNT' => __( 'Enter an amount above 0 and up to 10,000, such as 25.50.', 'botsubscription' ),
+			'INVALID_SAVE_CONSENT' => __( 'Choose whether to save this payment method for future payments.', 'botsubscription' ),
+			'QUOTE_STALE' => __( 'The amount has changed. Check the new amount before you try again.', 'botsubscription' ),
+			'INVALID_ACCOUNT_RESPONSE' => __( 'Your account details could not be verified. Please try again.', 'botsubscription' ),
+			'RESUME_UNAVAILABLE', 'RESUME_NOT_AVAILABLE', 'PAYMENT_RESUME_UNAVAILABLE' => __( 'We couldn’t reopen this payment. Check payment status before you start a new payment.', 'botsubscription' ),
+			'CUSTOMER_READ_UNAVAILABLE', 'INVALID_ENTITLEMENT_RESPONSE' => __( 'Your account information could not be refreshed. Please try again.', 'botsubscription' ),
+			'INVALID_COUPON_RESPONSE' => __( 'We couldn’t check this coupon code right now. It will be checked when you continue to payment.', 'botsubscription' ),
+			'PAYMENT_METHOD_RETURN_URL_INVALID' => __( 'Saving a payment method isn’t available on this site right now. Please contact the site owner.', 'botsubscription' ),
+			'PAYMENT_METHOD_INVALID' => __( 'This saved payment method can’t be used with the selected payment option. Choose “Use another card or account” instead.', 'botsubscription' ),
+			'PAYMENT_METHOD_SAVE_NOT_SUPPORTED', 'MANAGED_PAYMENTS_PROVIDER_OWNED' => __( 'This payment provider can’t save a payment method here. You can still pay with it at checkout.', 'botsubscription' ),
+			'INVALID_PAYMENT_METHODS_RESPONSE', 'PAYMENT_METHOD_SETUP_UNCERTAIN', 'PAYMENT_METHOD_REMOVAL_UNCERTAIN' => __( 'We couldn’t confirm this change. Refresh your saved payment methods before you try again.', 'botsubscription' ),
+			'IDEMPOTENCY_CONFLICT', 'REPLAY_UNVERIFIABLE' => __( 'A payment was already started from this checkout. Check payment status before you pay again, so you aren’t charged twice.', 'botsubscription' ),
+			'REQUIREMENTS_UNAVAILABLE' => __( 'This payment option isn’t loading right now. Choose another one or try again later.', 'botsubscription' ),
+			'NO_SETTLEMENT_CURRENCIES' => __( 'The payment provider has no currencies available right now. Please try again later or contact the site owner.', 'botsubscription' ),
+			'WEBSITE_PENDING' => __( 'Checkout is waiting for website verification. Please try again later.', 'botsubscription' ),
+			'CONFIGURATION_REQUIRED', 'PROJECT_NOT_CONFIGURED' => __( 'Checkout is not configured on this site.', 'botsubscription' ),
+			'HTTPS_REQUIRED' => __( 'Checkout requires HTTPS on this site.', 'botsubscription' ),
+			'CSRF_CHECK_FAILED', 'SESSION_REQUIRED' => __( 'Your checkout session could not be verified. Refresh the page and try again.', 'botsubscription' ),
+			'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_INVALID' => __( 'Please log in to continue.', 'botsubscription' ),
+			'INVALID_LOGIN_PLATFORM', 'LOGIN_PLATFORM_NOT_AVAILABLE' => __( 'The selected login option is not available on this site.', 'botsubscription' ),
+			'LOGIN_REDIRECT_NOT_ALLOWED', 'LOGIN_RETURN_URL_UNAVAILABLE' => __( 'Login isn’t set up for this site yet. Please contact the site owner.', 'botsubscription' ),
+			'LOGIN_INITIALIZATION_REJECTED' => __( 'Login could not start. Try again when the button becomes available. If this continues, share the support reference with the site owner.', 'botsubscription' ),
+			'LOGIN_EXPIRED' => __( 'This login link expired or was already used. Start login again.', 'botsubscription' ),
+			'LOGIN_RESTART_REQUIRED', 'LOGIN_UNAVAILABLE', 'LOGIN_CLIENT_INVALID', 'INVALID_LOGIN_RESPONSE', 'INVALID_EXCHANGE_RESPONSE', 'INVALID_SESSION_RESPONSE' => __( 'Customer login could not be completed. Start login again in a moment.', 'botsubscription' ),
+			'LOGOUT_RETRY_REQUIRED' => __( 'We couldn’t log you out. Please try again.', 'botsubscription' ),
+			'ACCOUNT_UNAVAILABLE', 'ACCOUNT_LINK_REQUIRED' => __( 'Your account needs attention before you can check out. Please contact the site owner.', 'botsubscription' ),
+			'INVALID_REQUEST', 'REQUEST_TOO_LARGE' => __( 'The checkout request is invalid. Refresh the page and try again.', 'botsubscription' ),
+			'PLAN_NOT_AVAILABLE' => __( 'The selected plan is no longer available.', 'botsubscription' ),
+			'MERCHANT_ACCOUNT_NOT_AVAILABLE', 'MERCHANT_ACCOUNT_NOT_ALLOWED' => __( 'The selected payment option is no longer available.', 'botsubscription' ),
+			'PAYMENT_GATEWAY_UNAVAILABLE' => __( 'This payment option is unavailable. Choose another option or contact the site owner with the support reference.', 'botsubscription' ),
+			'ENVIRONMENT_MISMATCH' => __( 'This payment option isn’t available on this site right now. Choose another one or contact the site owner.', 'botsubscription' ),
+			'INVALID_PAYMENT_ENVIRONMENT' => __( 'This payment option couldn’t be checked. Please contact the site owner.', 'botsubscription' ),
+			'PAYMENT_RETURN_URL_NOT_ALLOWED' => __( 'This payment option isn’t set up for this site yet. Please contact the site owner.', 'botsubscription' ),
+			'INVALID_EMAIL' => __( 'Enter a valid email address.', 'botsubscription' ),
+			'INVALID_CURRENCY', 'CURRENCY_NOT_AVAILABLE', 'CURRENCY_NOT_SUPPORTED' => __( 'The selected currency is not available.', 'botsubscription' ),
+			'NETWORK_NOT_SUPPORTED', 'INVALID_CHECKOUT_OPTION' => __( 'The selected payment network is not available.', 'botsubscription' ),
+			'INVALID_PAYMENT_TYPE', 'PAYMENT_TYPE_NOT_SUPPORTED' => __( 'The selected payment type is not available for this payment option.', 'botsubscription' ),
+			'INVALID_COUPON_CODE' => __( 'Enter a valid coupon code.', 'botsubscription' ),
+			'COUPON_NOT_APPLICABLE' => __( 'This coupon cannot be applied to the selected plan.', 'botsubscription' ),
+			'ATTEMPT_NOT_FOUND' => __( 'We can’t find this payment in this browser. If you started it on another device or browser, check it there.', 'botsubscription' ),
+			'UPSTREAM_UNAVAILABLE', 'MALFORMED_RESPONSE', 'INVALID_RESPONSE_SHAPE', 'INVALID_CHECKOUT_RESPONSE', 'RESPONSE_TOO_LARGE' => __( 'Checkout is temporarily unavailable. Please try again.', 'botsubscription' ),
+			'UNAUTHORIZED', 'FORBIDDEN' => __( 'Checkout isn’t available on this site right now. Please contact the site owner.', 'botsubscription' ),
+			'RATE_LIMITED', 'UPSTREAM_ERROR' => __( 'Checkout is temporarily busy. Please wait and try again.', 'botsubscription' ),
+			default => __( 'Checkout could not complete this request. Please try again.', 'botsubscription' ),
 		};
 	}
 

@@ -84,18 +84,25 @@ final class WebsiteProof {
 
 	// Run before canonical redirects. The verifier calls the exact root path even on plain permalinks.
 	public function serve(): void {
-		if ( self::PATH !== explode( '?', $_SERVER['REQUEST_URI'] ?? '', 2 )[0] ) {
+		$path = filter_var(
+			wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ),
+			FILTER_VALIDATE_REGEXP,
+			array( 'options' => array( 'regexp' => '#^' . preg_quote( self::PATH, '#' ) . '(?:\?|$)#D' ) )
+		);
+		if ( false === $path ) {
 			return;
 		}
 		nocache_headers();
 		header( 'Cache-Control: no-store, private' );
 		header( 'X-Content-Type-Options: nosniff' );
 		$host      = self::hostname( home_url( '/' ) );
-		$authority = strtolower( $_SERVER['HTTP_HOST'] ?? '' );
-		$nonce     = $_GET['nonce'] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$authority = filter_var( wp_unslash( $_SERVER['HTTP_HOST'] ?? '' ), FILTER_VALIDATE_REGEXP, array( 'options' => array( 'regexp' => '/^[a-z0-9.-]+(?::443)?$/iD' ) ) );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public read-only challenge from the domain verifier.
+		$nonce     = filter_var( wp_unslash( $_GET['nonce'] ?? '' ), FILTER_VALIDATE_REGEXP, array( 'options' => array( 'regexp' => '/^[A-Za-z0-9_-]{43}$/D' ) ) );
 		$signature = null;
-		if ( is_ssl() && 'GET' === ( $_SERVER['REQUEST_METHOD'] ?? '' ) && is_string( $nonce ) && in_array( $authority, array( $host, $host . ':443' ), true ) ) {
-			$signature = $this->signature( $host, wp_unslash( $nonce ) );
+		if ( is_ssl() && isset( $_SERVER['REQUEST_METHOD'] ) && 'GET' === $_SERVER['REQUEST_METHOD']
+			&& is_string( $nonce ) && is_string( $authority ) && in_array( strtolower( $authority ), array( $host, $host . ':443' ), true ) ) {
+			$signature = $this->signature( $host, $nonce );
 		}
 		if ( null === $signature ) {
 			status_header( 404 );

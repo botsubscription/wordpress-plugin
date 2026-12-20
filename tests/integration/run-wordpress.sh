@@ -75,10 +75,10 @@ else
 		find assets blocks includes templates -type f \
 			\( -name '*.php' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name block.json \) \
 			-exec cp --parents -t "${tmp_dir}/plugin/" -- {} +
-		cp botsubscription-checkout.php uninstall.php "${tmp_dir}/plugin/"
+		cp botsubscription.php uninstall.php "${tmp_dir}/plugin/"
 		chmod -R a+rX "${tmp_dir}/plugin"
 	)
-	wordpress_mounts+=( -v "${tmp_dir}/plugin:/var/www/html/wp-content/plugins/botsubscription-checkout:ro" )
+	wordpress_mounts+=( -v "${tmp_dir}/plugin:/var/www/html/wp-content/plugins/botsubscription:ro" )
 fi
 
 docker run -d --name "${container_wp}" --network "${network}" -p "127.0.0.1:${port}:80" \
@@ -114,7 +114,7 @@ wp_cli core install \
 if [[ -n "${release_zip}" ]]; then
 	wp_cli plugin install /release/plugin.zip --activate
 else
-	wp_cli plugin activate botsubscription-checkout
+	wp_cli plugin activate botsubscription
 fi
 
 wp_cli eval-file "${test_path}/foundation.php"
@@ -222,14 +222,14 @@ wp_cli eval-file "${test_path}/admin-flow.php" verify_credential_removal_blocked
 wp_cli --quiet eval-file "${test_path}/admin-flow.php" remove_credentials
 wp_cli eval-file "${test_path}/admin-flow.php" verify_credentials_removed
 
-wp_cli plugin deactivate botsubscription-checkout
+wp_cli plugin deactivate botsubscription
 wp_cli eval-file "${test_path}/deactivation.php"
 wp_cli eval-file "${test_path}/uninstall-preserve.php"
 
 wp_cli eval-file "${test_path}/upgrade-flow.php" prepare
-wp_cli plugin activate botsubscription-checkout
+wp_cli plugin activate botsubscription
 wp_cli eval-file "${test_path}/upgrade-flow.php" verify
-wp_cli plugin deactivate botsubscription-checkout
+wp_cli plugin deactivate botsubscription
 wp_cli eval-file "${test_path}/uninstall-delete.php"
 
 docker logs "${container_wp}" >"${tmp_dir}/wordpress.log" 2>&1

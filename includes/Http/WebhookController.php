@@ -108,7 +108,7 @@ final class WebhookController {
 	private function error( string $code, int $status ): WP_Error {
 		return new WP_Error(
 			'botsubscription_checkout_webhook_' . strtolower( $code ),
-			__( 'Webhook delivery was not accepted.', 'botsubscription-checkout' ),
+			__( 'Webhook delivery was not accepted.', 'botsubscription' ),
 			array( 'status' => $status )
 		);
 	}

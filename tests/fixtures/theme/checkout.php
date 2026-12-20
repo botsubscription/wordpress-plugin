@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	data-configured="<?php echo $configured ? 'true' : 'false'; ?>"
 	data-template-override="true"
 >
-	<p><?php esc_html_e( 'Theme checkout override', 'botsubscription-checkout' ); ?></p>
+	<p><?php esc_html_e( 'Theme checkout override', 'botsubscription' ); ?></p>
 	<div data-checkout-status role="status" aria-live="polite"></div>
 	<div data-checkout-content></div>
 </section>

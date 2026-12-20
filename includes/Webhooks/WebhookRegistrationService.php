@@ -92,6 +92,7 @@ final class WebhookRegistrationService {
 
 			$this->record_failure( $settings, 'WEBHOOK_SECRET_STORAGE_FAILED', $response->status(), $response->request_id() );
 			$this->clear_secret( $secret );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The previous exception preserves the failure chain and is never rendered.
 			throw new RuntimeException( 'The webhook signing secret could not be protected.', 0, $exception );
 		}
 

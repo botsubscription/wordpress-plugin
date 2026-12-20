@@ -30,7 +30,7 @@ final class PaymentMethodService {
 			$items    = $response->data();
 			$total    = $response->payload()['total'] ?? null;
 			if ( ! is_array( $items ) || ! array_is_list( $items ) || count( $items ) > 100 || ! is_int( $total ) || $total < $offset + count( $items ) ) {
-				throw new CheckoutException( 'Invalid saved payment methods response.', 'INVALID_PAYMENT_METHODS_RESPONSE', 502, null, $response->request_id() );
+				CheckoutException::reject_response( $response, 'Invalid saved payment methods response.', 'INVALID_PAYMENT_METHODS_RESPONSE' );
 			}
 			foreach ( $items as $item ) {
 				$method = self::project( $item );
@@ -70,7 +70,7 @@ final class PaymentMethodService {
 		return array(
 			'id'                  => strtolower( $item['payment_method_id'] ),
 			'merchant_account_id' => strtolower( $item['merchant_account_id'] ),
-			'label'               => '' !== $label ? $label : __( 'Saved payment method', 'botsubscription-checkout' ),
+			'label'               => '' !== $label ? $label : __( 'Saved payment method', 'botsubscription' ),
 			'exp_month'           => $expiry ? $month : null,
 			'exp_year'            => $expiry ? $year : null,
 			'usable'              => ! array_key_exists( 'deactivated_at', $metadata ) && ! array_key_exists( 'provisional_hold_at', $metadata ),
@@ -107,7 +107,7 @@ final class PaymentMethodService {
 		$data     = $response->data();
 		$url      = is_array( $data ) && is_string( $data['setup_url'] ?? null ) ? $this->urls->external_https( $data['setup_url'] ) : null;
 		if ( null === $url ) {
-			throw new CheckoutException( 'Setup could not be confirmed. Refresh saved methods before trying again.', 'PAYMENT_METHOD_SETUP_UNCERTAIN', 502, null, $response->request_id() );
+			CheckoutException::reject_response( $response, 'Setup could not be confirmed. Refresh saved methods before trying again.', 'PAYMENT_METHOD_SETUP_UNCERTAIN' );
 		}
 		return $url;
 	}
@@ -118,7 +118,7 @@ final class PaymentMethodService {
 		}
 		$response = $this->client->delete_payment_method( $customer->token(), $id );
 		if ( 204 !== $response->status() ) {
-			throw new CheckoutException( 'Removal could not be confirmed.', 'PAYMENT_METHOD_REMOVAL_UNCERTAIN', 502, null, $response->request_id() );
+			CheckoutException::reject_response( $response, 'Removal could not be confirmed.', 'PAYMENT_METHOD_REMOVAL_UNCERTAIN' );
 		}
 	}
 

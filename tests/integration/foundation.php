@@ -21,7 +21,7 @@ $assert = static function ( bool $condition, string $name ) use ( &$checks ): vo
 	$checks[] = $name;
 };
 
-$assert( is_plugin_active( 'botsubscription-checkout/botsubscription-checkout.php' ), 'plugin active' );
+$assert( is_plugin_active( 'botsubscription/botsubscription.php' ), 'plugin active' );
 $assert( current_user_can( 'manage_botsubscription_checkout' ), 'administrator capability' );
 
 $settings = get_option( 'botsubscription_checkout_settings' );

@@ -22,7 +22,7 @@ final class CheckoutTiming {
 	private array $durations = array();
 
 	public function __construct() {
-		$this->started              = (float) ( $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime( true ) );
+		$this->started              = floatval( $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime( true ) );
 		$this->last                 = microtime( true );
 		$this->durations['startup'] = max( 0, (int) round( ( $this->last - $this->started ) * 1000 ) );
 	}
@@ -61,6 +61,7 @@ final class CheckoutTiming {
 	/** @return string[] */
 	private static function names(): array {
 		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- The Options API cannot list timing keys added by concurrent requests.
 		return $wpdb->get_col(
 			$wpdb->prepare(
 				'SELECT option_name FROM %i WHERE option_name LIKE %s ORDER BY option_name DESC',

@@ -107,6 +107,7 @@ final class CustomerSessionService {
 		$readiness = new LoginReadiness( $this->options );
 		$status    = $readiness->status();
 		if ( $status['blocked'] ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Login failures carry typed HTTP status and retry metadata for the REST controller.
 			throw new AuthException( $status['message'], $status['code'], 503, $status['retry_after_seconds'], $status['request_id'] );
 		}
 		$platform = strtolower( $platform );
@@ -135,6 +136,7 @@ final class CustomerSessionService {
 						'request_id'  => $exception->request_id(),
 					)
 				);
+				// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Login failures carry typed HTTP status and retry metadata for the REST controller.
 				throw new AuthException(
 					'BotSubscription rejected customer login initialization.',
 					'LOGIN_INITIALIZATION_REJECTED',
@@ -142,6 +144,7 @@ final class CustomerSessionService {
 					max( $retry, $exception->retry_after_seconds() ?? 0 ),
 					$exception->request_id()
 				);
+				// phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
 			}
 
 			throw $exception;
@@ -196,6 +199,7 @@ final class CustomerSessionService {
 			$status = $exception->http_status();
 
 			if ( 0 === $status || $status >= 500 ) {
+				// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Login failures carry typed HTTP status and retry metadata for the REST controller.
 				throw new AuthException(
 					'The one-time login response was not received. Start login again.',
 					'LOGIN_RESTART_REQUIRED',
@@ -203,8 +207,10 @@ final class CustomerSessionService {
 					$exception->retry_after_seconds(),
 					$exception->request_id()
 				);
+				// phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
 			}
 
+			// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Login failures carry typed HTTP status and retry metadata for the REST controller.
 			throw new AuthException(
 				'The login exchange key is invalid or expired.',
 				'LOGIN_EXPIRED',
@@ -212,6 +218,7 @@ final class CustomerSessionService {
 				$exception->retry_after_seconds(),
 				$exception->request_id()
 			);
+			// phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
 		} finally {
 			if ( '' !== $token ) {
 				$this->clear_secret( $token );
@@ -256,6 +263,7 @@ final class CustomerSessionService {
 				return;
 			}
 
+			// phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Login failures carry typed HTTP status and retry metadata for the REST controller.
 			throw new AuthException(
 				'BotSubscription logout could not be confirmed.',
 				'LOGOUT_RETRY_REQUIRED',
@@ -263,6 +271,7 @@ final class CustomerSessionService {
 				$exception->retry_after_seconds(),
 				$exception->request_id()
 			);
+			// phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
 		} finally {
 			$this->clear_secret( $token );
 		}

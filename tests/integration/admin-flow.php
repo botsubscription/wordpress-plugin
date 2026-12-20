@@ -598,6 +598,22 @@ if ( 'verify_saved' === $operation ) {
 	wp_set_current_user( 1 );
 	$_REQUEST['_wpnonce'] = 'invalid';
 	$assert( 'repair_denied' === $repair(), 'schedule repair allowed an invalid nonce' );
+	foreach ( array(
+		array( SupportController::SUBMIT_ACTION, 'confirm_support_report', 'support_report_confirmation_required' ),
+		array( ConnectionController::REMOVE_CREDENTIALS_ACTION, 'confirm_remove_credentials', 'credential_removal_confirmation_required' ),
+	) as list( $sensitive_action, $confirmation, $expected ) ) {
+		foreach ( array( '1', '1!', array( '1' ) ) as $value ) {
+			$_POST[ $confirmation ] = $value;
+			$_REQUEST['_wpnonce']   = '1' === $value ? 'invalid' : wp_create_nonce( $sensitive_action );
+			try {
+				do_action( 'admin_post_' . $sensitive_action );
+				$fail( 'sensitive action must stop without a valid nonce and explicit confirmation' );
+			} catch ( RuntimeException $exception ) {
+				$assert( str_contains( $exception->getMessage(), '1' === $value ? 'repair_denied' : $expected ), 'invalid authorization or confirmation was accepted' );
+			}
+		}
+		unset( $_POST[ $confirmation ] );
+	}
 	foreach ( $schedules as $hook => $event ) {
 		$assert( false === wp_next_scheduled( $hook ), 'denied repair changed a schedule' );
 	}

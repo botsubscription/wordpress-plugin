@@ -72,6 +72,7 @@ final class BillingService {
 			$this->client->update_billing_profile( $customer->token(), $body );
 		} catch ( ApiException $exception ) {
 			if ( 422 === $exception->http_status() ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The REST controller maps the exception to a customer-safe message and typed response fields.
 				throw new CheckoutException( 'The billing changes were rejected. Check the field values.', 'INVALID_BILLING_INPUT', 422, $exception->retry_after_seconds(), $exception->request_id() );
 			}
 			throw $exception;

@@ -90,9 +90,10 @@ final class Schema {
 		dbDelta( $events_sql );
 		dbDelta( $sessions_sql );
 
-		// dbDelta does not compare nullability when the column type is unchanged.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read column metadata after dbDelta because it does not compare nullability.
 		$plan_column = $wpdb->get_row( $wpdb->prepare( 'SHOW COLUMNS FROM %i LIKE %s', $attempts_table, 'plan_id' ), ARRAY_A );
 		if ( is_array( $plan_column ) && 'NO' === $plan_column['Null'] ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange -- Balance payments require a nullable plan ID on upgraded sites.
 			$changed = $wpdb->query( $wpdb->prepare( 'ALTER TABLE %i MODIFY COLUMN plan_id varchar(191) NULL', $attempts_table ) );
 			if ( false === $changed ) {
 				throw new RuntimeException( 'The checkout attempt schema could not be updated.' );

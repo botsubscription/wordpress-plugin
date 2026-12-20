@@ -57,6 +57,7 @@ final class AttemptRepository {
 			$formats[] = $field_formats[ $field ];
 		}
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- The unique idempotency key must be claimed by the insert itself.
 		$inserted = $wpdb->insert(
 			Schema::attempts_table(),
 			$record,
@@ -74,6 +75,7 @@ final class AttemptRepository {
 	public function find( string $attempt_id ): ?array {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Polls must see status changes committed by webhook workers.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
 				'SELECT * FROM %i WHERE attempt_id = %s LIMIT 1',
@@ -92,6 +94,7 @@ final class AttemptRepository {
 	public function find_by_idempotency_key( string $idempotency_key ): ?array {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- A retry must resolve the latest committed payment for this key.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
 				'SELECT * FROM %i WHERE idempotency_key = %s LIMIT 1',
@@ -110,6 +113,7 @@ final class AttemptRepository {
 	public function find_by_upstream_id( string $upstream_id ): ?array {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Provider events can arrive immediately after the upstream ID is assigned.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
 				'SELECT * FROM %i WHERE upstream_id = %s ORDER BY created_at DESC LIMIT 1',
@@ -128,6 +132,7 @@ final class AttemptRepository {
 	public function find_latest_active_by_session( string $session_hash, ?string $type = null, ?string $plan_id = null ): ?array {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Session rotation, expiry and replacement can all invalidate an open payment.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
 				"SELECT a.* FROM %i a
@@ -204,6 +209,7 @@ final class AttemptRepository {
 			return;
 		}
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Payment action data is written to the attempt table and never cached.
 		$updated = $wpdb->update(
 			Schema::attempts_table(),
 			$data,
@@ -230,7 +236,7 @@ final class AttemptRepository {
 				return;
 			}
 
-			// A completion delivered during polling must win over stale pending state.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Compare and update the status atomically across concurrent workers.
 			$updated = $wpdb->update(
 				Schema::attempts_table(),
 				$data,
@@ -259,6 +265,7 @@ final class AttemptRepository {
 	public function reassign_session( string $old_session_hash, string $new_session_hash ): int {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Rotate ownership of all attempts in a single update.
 		$updated = $wpdb->update(
 			Schema::attempts_table(),
 			array(
@@ -283,7 +290,8 @@ final class AttemptRepository {
 	public function due_for_reconciliation( int $limit = 50 ): array {
 		global $wpdb;
 
-		$now  = gmdate( 'Y-m-d H:i:s' );
+		$now = gmdate( 'Y-m-d H:i:s' );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- The due set changes as workers complete checks and deadlines pass.
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
 				"SELECT * FROM %i
@@ -307,6 +315,7 @@ final class AttemptRepository {
 	public function delete_expired(): int {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Expire payment records against the current UTC cutoff in one operation.
 		$deleted = $wpdb->query(
 			$wpdb->prepare(
 				'DELETE FROM %i WHERE expires_at <= %s',
@@ -324,6 +333,7 @@ final class AttemptRepository {
 	public function status_counts(): array {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Support totals reflect concurrent payments at the time of the check.
 		$rows   = $wpdb->get_results(
 			$wpdb->prepare( 'SELECT status, COUNT(*) AS total FROM %i GROUP BY status', Schema::attempts_table() ),
 			ARRAY_A

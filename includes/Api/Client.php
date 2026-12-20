@@ -207,8 +207,8 @@ final class Client {
 		);
 	}
 
-	public function cancel_payment_request( string $payment_request_id, string $customer_token ): ApiResponse {
-		return $this->request( 'POST', $this->project_path( '/payment-requests/' . rawurlencode( $payment_request_id ) . '/cancel' ), null, true, '', true, $customer_token );
+	public function cancel_payment_request( string $payment_request_id, string $customer_token, string $idempotency_key ): ApiResponse {
+		return $this->request( 'POST', $this->project_path( '/payment-requests/' . rawurlencode( $payment_request_id ) . '/cancel' ), null, true, $idempotency_key, false, $customer_token, retryable: false );
 	}
 
 	public function verify_reconciliation_key_for_connection( string $project_id, string $api_key ): void {
@@ -696,6 +696,7 @@ final class Client {
 	 */
 	public function configure_curl( mixed $handle, array $parsed_args, string $url ): void {
 		if ( ApiConfiguration::is_allowed_url( $url ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- The HTTP API exposes a separate connect timeout only on its transport handle.
 			curl_setopt( $handle, CURLOPT_CONNECTTIMEOUT, self::CONNECT_TIMEOUT_SECONDS );
 		}
 	}

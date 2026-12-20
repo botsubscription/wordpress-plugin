@@ -30,7 +30,7 @@ final class Compatibility {
 
 		$message = sprintf(
 			/* translators: 1: minimum WordPress version, 2: minimum PHP version. */
-			esc_html__( 'BotSubscription requires WordPress %1$s or newer and PHP %2$s or newer.', 'botsubscription-checkout' ),
+			esc_html__( 'BotSubscription requires WordPress %1$s or newer and PHP %2$s or newer.', 'botsubscription' ),
 			esc_html( self::MINIMUM_WORDPRESS ),
 			esc_html( self::MINIMUM_PHP )
 		);

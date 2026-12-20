@@ -136,8 +136,12 @@ nonce enforcement, missing one or both tasks, repeat repair, preserved overdue
 timestamps and absence of upstream calls. Styling checks are structural; real browser,
 keyboard and assistive-technology acceptance remain separate.
 
-Provider recovery coverage includes `razorpay-flow.php`, `resume-flow.php` and
-`attempt-concurrency.php`. Exercise optional standard/UPI mapping and replay
+Provider recovery coverage includes `razorpay-flow.php`, `resume-flow.php`,
+`purchase-recovery.php` and `attempt-concurrency.php`. Test a blocked plan
+purchase with a pending Stripe checkout, an authorization, a concurrent
+capture, an unsupported provider, a timeout and a repeated refusal. Confirm
+that only a verified cancellation permits a single identical retry.
+Exercise optional standard/UPI mapping and replay
 conflicts, owned existing-request actions, authoritative status reads,
 uncertain responses without automatic mutation retries, and atomic updates
 that retain completion when a stale response arrives. Browser tests cover
@@ -196,8 +200,8 @@ recovery without a silent hosted fallback. Quote/minimum discovery
 is optional interface work and not a prerequisite to these tests. Run final
 combined checks after all edits; live top-up acceptance remains separate.
 
-Both WordPress compatibility suites exercise top-up resume, cancellation,
-status and schema-5 upgrades. Coupon preview and purchase-time validation
+Both WordPress compatibility suites exercise top-up recovery, provider
+terminal states and schema-5 upgrades. Coupon preview and purchase-time validation
 require a user JWT and must never fall back to another credential after HTTP
 401.
 
@@ -339,7 +343,7 @@ tests/integration/run-wordpress.sh
 Run the same suite on the current compatibility target:
 
 ```sh
-BOTSUBSCRIPTION_WP_IMAGE=wordpress:7.0-php8.4-apache \
+BOTSUBSCRIPTION_WP_IMAGE=wordpress:7.2-php8.4-apache \
   BOTSUBSCRIPTION_WP_CLI_IMAGE=wordpress:cli-php8.4 \
   BOTSUBSCRIPTION_TEST_PORT=18081 \
   tests/integration/run-wordpress.sh

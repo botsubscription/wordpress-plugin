@@ -29,37 +29,46 @@ if ( ! is_array( $botsubscription_checkout_settings ) || empty( $botsubscription
 
 global $wpdb;
 
-$botsubscription_checkout_attempts_table          = $wpdb->prefix . 'botsubscription_checkout_attempts';
-$botsubscription_checkout_events_table            = $wpdb->prefix . 'botsubscription_checkout_events';
-$botsubscription_checkout_customer_sessions_table = $wpdb->prefix . 'botsubscription_checkout_customer_sessions';
-
-$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $botsubscription_checkout_attempts_table ) );
-$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $botsubscription_checkout_events_table ) );
-$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $botsubscription_checkout_customer_sessions_table ) );
+foreach ( array( 'botsubscription_checkout_attempts', 'botsubscription_checkout_events', 'botsubscription_checkout_customer_sessions' ) as $botsubscription_checkout_table ) {
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange -- Only the site's own tables are dropped after opt-in deletion.
+	$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $wpdb->prefix . $botsubscription_checkout_table ) );
+}
 
 delete_option( $botsubscription_checkout_option_name );
 delete_option( 'botsubscription_checkout_api_diagnostics' );
-foreach ( $wpdb->get_col( $wpdb->prepare( 'SELECT option_name FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( 'botsubscription_checkout_timing_' ) . '%' ) ) as $botsubscription_checkout_timing_name ) {
-	delete_option( $botsubscription_checkout_timing_name );
-}
 delete_option( 'botsubscription_checkout_origin_proof' );
 delete_option( 'botsubscription_checkout_origin_lock' );
 delete_transient( 'botsubscription_checkout_origin_status' );
 delete_transient( 'botsubscription_checkout_api_origin' );
 delete_option( 'botsubscription_checkout_schema_version' );
 delete_transient( 'botsubscription_checkout_login_rejection' );
-$botsubscription_checkout_rate_pattern         = $wpdb->esc_like( '_transient_botsubscription_checkout_rate_' ) . '%';
-$botsubscription_checkout_rate_timeout_pattern = $wpdb->esc_like( '_transient_timeout_botsubscription_checkout_rate_' ) . '%';
-$botsubscription_checkout_storefront_pattern   = $wpdb->esc_like( '_transient_botsubscription_checkout_storefront' ) . '%';
-$botsubscription_checkout_storefront_timeouts  = $wpdb->esc_like( '_transient_timeout_botsubscription_checkout_storefront' ) . '%';
+delete_transient( 'botsubscription_checkout_storefront' );
 
-$wpdb->query(
-	$wpdb->prepare(
-		'DELETE FROM %i WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s',
-		$wpdb->options,
-		$botsubscription_checkout_rate_pattern,
-		$botsubscription_checkout_rate_timeout_pattern,
-		$botsubscription_checkout_storefront_pattern,
-		$botsubscription_checkout_storefront_timeouts
-	)
+$botsubscription_checkout_prefixes = array(
+	'botsubscription_checkout_timing_',
+	'_transient_botsubscription_checkout_rate_',
+	'_transient_timeout_botsubscription_checkout_rate_',
+	'_transient_botsubscription_checkout_storefront_',
+	'_transient_timeout_botsubscription_checkout_storefront_',
 );
+foreach ( $botsubscription_checkout_prefixes as $botsubscription_checkout_prefix ) {
+	$botsubscription_checkout_cursor = 0;
+	do {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- The Options API cannot enumerate current keys by prefix.
+		$botsubscription_checkout_batch = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT option_id, option_name FROM %i WHERE option_name LIKE %s AND option_id > %d ORDER BY option_id LIMIT 100',
+				$wpdb->options,
+				$wpdb->esc_like( $botsubscription_checkout_prefix ) . '%',
+				$botsubscription_checkout_cursor
+			)
+		);
+		if ( ! is_array( $botsubscription_checkout_batch ) ) {
+			break;
+		}
+		foreach ( $botsubscription_checkout_batch as $botsubscription_checkout_row ) {
+			$botsubscription_checkout_cursor = (int) $botsubscription_checkout_row->option_id;
+			delete_option( $botsubscription_checkout_row->option_name );
+		}
+	} while ( 100 === count( $botsubscription_checkout_batch ) );
+}

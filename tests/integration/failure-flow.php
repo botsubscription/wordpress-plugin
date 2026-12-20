@@ -659,6 +659,7 @@ foreach ( array( 1, 2 ) as $run ) {
 $existing = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $uncertain_data['attempt_id'] ) )->get_data()['data'];
 $assert( 'redirect' === $existing['action']['type'] && isset( $existing['replacement'] ), 'the original checkout and review option survive a refused replacement' );
 $assert( $before + 2 === $create_calls, 'reopening an order never resubmits the refused request' );
+require __DIR__ . '/purchase-recovery.php';
 delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'attempt|' . $session_hash ), 0, 40 ) );
 $mode = 'authorized';
 $held = rest_do_request( $replacement_request( $uncertain_data['attempt_id'] ) )->get_data()['data'];

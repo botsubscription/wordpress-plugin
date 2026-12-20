@@ -7,7 +7,7 @@
 	<arg name="extensions" value="php" />
 	<arg value="sp" />
 
-	<file>botsubscription-checkout.php</file>
+	<file>botsubscription.php</file>
 	<file>uninstall.php</file>
 	<file>includes</file>
 	<file>templates</file>
@@ -19,7 +19,7 @@
 	<rule ref="WordPress.WP.I18n">
 		<properties>
 			<property name="text_domain" type="array">
-				<element value="botsubscription-checkout" />
+				<element value="botsubscription" />
 			</property>
 		</properties>
 	</rule>

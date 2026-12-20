@@ -25,6 +25,7 @@ final class WebhookEventRepository {
 			: null;
 		$now                = gmdate( 'Y-m-d H:i:s' );
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- The event primary key arbitrates concurrent deliveries.
 		$inserted = $wpdb->query(
 			$wpdb->prepare(
 				'INSERT IGNORE INTO %i
@@ -64,6 +65,7 @@ final class WebhookEventRepository {
 	public function find( string $event_id ): ?array {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Duplicate deliveries need the committed payload hash.
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
 				'SELECT * FROM %i WHERE event_id = %s LIMIT 1',
@@ -103,6 +105,7 @@ final class WebhookEventRepository {
 			return;
 		}
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Persist worker progress on the event record before the next retry.
 		$result = $wpdb->update(
 			Schema::events_table(),
 			$data,
@@ -122,6 +125,7 @@ final class WebhookEventRepository {
 	public function due( int $limit = 50 ): array {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Retry deadlines and worker state must be evaluated together.
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
 				"SELECT * FROM %i
@@ -142,6 +146,7 @@ final class WebhookEventRepository {
 	public function delete_expired(): int {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Prune event records in one operation using the current UTC cutoff.
 		$deleted = $wpdb->query(
 			$wpdb->prepare(
 				'DELETE FROM %i WHERE expires_at <= %s',
@@ -159,6 +164,7 @@ final class WebhookEventRepository {
 	public function status_counts(): array {
 		global $wpdb;
 
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Support totals must include the latest delivery and retry results.
 		$rows   = $wpdb->get_results(
 			$wpdb->prepare( 'SELECT status, COUNT(*) AS total FROM %i GROUP BY status', Schema::events_table() ),
 			ARRAY_A

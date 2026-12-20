@@ -45,7 +45,7 @@ final class SupportController {
 		);
 
 		if ( ! is_string( $payload ) ) {
-			wp_die( esc_html__( 'The support report could not be created.', 'botsubscription-checkout' ) );
+			wp_die( esc_html__( 'The support report could not be created.', 'botsubscription' ) );
 		}
 
 		nocache_headers();
@@ -58,14 +58,6 @@ final class SupportController {
 
 	public function submit(): never {
 		$this->authorize( self::SUBMIT_ACTION );
-
-		$confirmed = isset( $_POST['confirm_support_report'] )
-			? sanitize_key( wp_unslash( $_POST['confirm_support_report'] ) )
-			: '';
-
-		if ( '1' !== $confirmed ) {
-			$this->redirect( 'support_report_confirmation_required' );
-		}
 
 		$settings = $this->options->all();
 
@@ -167,10 +159,13 @@ final class SupportController {
 
 	private function authorize( string $action ): void {
 		if ( ! current_user_can( PluginConfiguration::ADMIN_CAPABILITY ) ) {
-			wp_die( esc_html__( 'You are not allowed to view BotSubscription diagnostics.', 'botsubscription-checkout' ) );
+			wp_die( esc_html__( 'You are not allowed to view BotSubscription diagnostics.', 'botsubscription' ) );
 		}
 
 		check_admin_referer( $action );
+		if ( self::SUBMIT_ACTION === $action && ( ! isset( $_POST['confirm_support_report'] ) || '1' !== $_POST['confirm_support_report'] ) ) {
+			$this->redirect( 'support_report_confirmation_required' );
+		}
 	}
 
 	/**

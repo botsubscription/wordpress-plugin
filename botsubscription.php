@@ -2,14 +2,15 @@
 /**
  * Plugin Name: BotSubscription
  * Plugin URI: https://github.com/botsubscription/wordpress-plugin
- * Description: Connect WordPress to BotSubscription, with native checkout as the first module.
- * Version: 0.7.1
+ * Description: Sell Telegram and Discord memberships on WordPress with BotSubscription. Let customers choose a plan, pay and join their chats.
+ * Version: 1.0.0
  * Requires at least: 6.5
  * Requires PHP: 8.2
  * Author: BotSubscription
+ * Author URI: https://botsubscription.com/
  * License: GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
- * Text Domain: botsubscription-checkout
+ * Text Domain: botsubscription
  */
 
 declare(strict_types=1);
@@ -18,7 +19,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'BOTSUBSCRIPTION_CHECKOUT_VERSION', '0.7.1' );
+// Two plugin folders would register the same routes and share customer records.
+if ( defined( 'BOTSUBSCRIPTION_CHECKOUT_FILE' ) ) {
+	register_activation_hook(
+		__FILE__,
+		static function (): void {
+			wp_die( esc_html__( 'Deactivate the other copy of BotSubscription before activating this one.', 'botsubscription' ) );
+		}
+	);
+	return;
+}
+
+define( 'BOTSUBSCRIPTION_CHECKOUT_VERSION', '1.0.0' );
 define( 'BOTSUBSCRIPTION_CHECKOUT_FILE', __FILE__ );
 define( 'BOTSUBSCRIPTION_CHECKOUT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'BOTSUBSCRIPTION_CHECKOUT_URL', plugin_dir_url( __FILE__ ) );

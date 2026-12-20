@@ -54,12 +54,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class Plugin {
 	public function register(): void {
-		load_plugin_textdomain(
-			'botsubscription-checkout',
-			false,
-			dirname( plugin_basename( BOTSUBSCRIPTION_CHECKOUT_FILE ) ) . '/languages'
-		);
-
 		$options              = new OptionRepository();
 		$protector            = new SecretProtector();
 		$redactor             = new Redactor();

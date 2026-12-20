@@ -1,20 +1,13 @@
 # Hosted checkout recovery
 
-Contract revision 4. Payment creation and `GET /v2/projects/{project_id}/payment-requests/{payment_request_id}`
-supply a live `payment_url` while the request remains unpaid, and return `null`
-once it reaches a terminal state. WordPress keeps the encrypted redirect for
-the same payment and provider while the status remains pending. Authorization
-or a terminal state removes the previous redirect.
+Contract revision 6. Payment creation supplies the hosted `payment_url`.
+The project payment status endpoint can omit that URL. WordPress retains
+the encrypted redirect while the same payment and provider remain pending.
+Authorization, an explicit null URL or a terminal state removes the previous
+redirect. There is no separate resume endpoint.
 
-There is no separate resume endpoint.
-Resuming an unpaid checkout uses `GET /v2/projects/{project_id}/payment-requests/{payment_request_id}`
-to reopen its `payment_url`, or resubmits the same order within the provider's
-reuse window (reuse-url providers such as Paddle and PayPal return the live
-link; Stripe closes the old session and issues a new one).
-
-Hosted payment cancellation is disabled by default. Unpaid requests expire
-according to the provider's rules. Leaving the payment page does not cancel
-the order.
+Unpaid requests expire according to the provider's rules. Leaving the payment
+page does not cancel the order.
 
 Ordinary checkout visits start at plan selection. Only an explicit submission
 can navigate directly to a hosted payment. Status reads never redirect.
@@ -50,16 +43,12 @@ original request. While the order remains open, another submission can
 return `409 PURCHASE_IN_PROGRESS` even after the initial reservation expires.
 Leaving the provider page with its cancel link does not close the order.
 
-When the refused submission matches an active attempt in the same session,
-project and customer account, and its request fingerprint is identical,
-WordPress reads that order with the customer credential. If the order is
-still payable, the submission returns the existing attempt and the browser
-opens its provider link again. If it has completed, the completed attempt is
-returned. No second order is requested and the refused key is never resent.
-Different details, such as another provider, currency or coupon, keep the
-conflict and offer an explicit status link instead, so the buyer is never sent
-to an order with a different price or provider. The form stays available. A
-closed order may be superseded. A different plan has its own checkout. An active paid
+WordPress checks the earlier order for the same project, session, customer
+and plan with the customer credential. A confirmed completion takes the
+buyer to Memberships. If automatic recovery does not apply, a payable order
+can be reopened only when its request fingerprint matches. A change of
+provider, currency or coupon keeps the conflict and offers a status link.
+The form stays available. A different plan has its own checkout. An active paid
 membership with an active subscription can produce
 `409 DUPLICATE_ACTIVE_SUBSCRIPTION`. A one-time plan with an active paid
 membership can return `409 DUPLICATE_ACTIVE_MEMBERSHIP`. Both membership
@@ -71,19 +60,32 @@ creates an independent payment. Both orders can remain payable. Require an
 explicit new hosted checkout and warn the buyer before submitting. Track
 the earlier order for reconciliation even when it no longer opens by default.
 
-## Hosted payment cancellation
+## Automatic recovery of a blocked plan purchase
 
-Leave `botsubscription_checkout_hosted_actions` at its default of `false`
-unless the API supports cancellation of the hosted payment. A provider must
-be able to void an existing authorization before cancelling a held payment.
+There is no customer cancellation button or public cancellation route.
+Only a fresh, CSRF-protected plan purchase that receives HTTP 409
+`PURCHASE_IN_PROGRESS` can start recovery. The earlier order must already
+have existed when the buyer submitted the new one. Page loads, provider
+returns, status checks, top-ups and replays never trigger cancellation.
 
-WordPress requires explicit confirmation, CSRF proof, the same session,
-customer and project ownership checks, and a known hosted action. Crypto
-instructions do not expose this control. A successful acknowledgement,
-including an empty HTTP 204 response, triggers an authoritative
-customer-authenticated payment request read. Cancellation never fabricates an
-expired or cancelled status or treats acknowledgement as proof that payment did
-not occur. If the read still reports pending or authorized, the operation
-returns HTTP 409 with `PAYMENT_CANCELLATION_UNCONFIRMED` and retains the
-existing payment action. Terminal attempts do not send a cancellation request.
-Cancelling a checkout does not cancel a subscription.
+Automatic closure is enabled by default. Returning false from
+`botsubscription_checkout_hosted_actions` disables it. Only a fresh
+customer-authenticated read confirming a pending Stripe redirect qualifies.
+WordPress never requests cancellation for a known authorization. The read
+and cancellation are separate requests. If Stripe authorizes payment in
+between, the backend can void the new hold. WordPress does not retry the
+cancellation, even after a timeout.
+
+WordPress calls
+`POST /v2/projects/{project_id}/payment-requests/{payment_request_id}/cancel`
+with the customer credential and the server-generated attempt UUID as the
+stable cancellation key. Only HTTP 200 with a matching, confirmed cancelled
+payment permits one retry of the blocked purchase with the original body,
+callback URLs and creation key. A second refusal stops recovery.
+
+A 409 `CONFLICT` can indicate a provider refusal or concurrent completion.
+WordPress reads the full payment with the customer credential before changing
+state. A refusal, timeout, malformed result or missing endpoint never triggers
+another cancellation or purchase. Completed payments take precedence over
+a stale cancellation. Cancelling a checkout never refunds a payment or
+ends a subscription.
