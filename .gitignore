@@ -32,6 +32,19 @@ auth.json
 *.pem
 *.key
 *.p12
+*.pfx
+*.jks
+*.crt
+*.csr
+*.kdbx
+*.sqlite
+*.sqlite3
+*.har
+*.bak
+*.orig
+*.rej
+*.swp
+*~
 *.sql
 *.sql.gz
 *.log
@@ -42,6 +55,5 @@ botsubscription-checkout-support*.json
 # Operating system and editor files.
 .DS_Store
 Thumbs.db
-*.swp
 .idea/
 .vscode/

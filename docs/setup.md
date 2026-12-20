@@ -67,6 +67,11 @@ warning, and confirm removal. Checkout becomes unavailable immediately and the
 old key cannot be recovered. Enter the new project/key pair and run **Save and
 verify** again. Reinstalling the plugin is not required.
 
+Keep the website proof when rotating a key. To change projects, first
+review the hostname in BotSubscription. After disconnecting, use **Website
+verification → Remove local website proof** before connecting the new project.
+Removing the proof does not remove a remote hostname.
+
 ## Create the checkout page
 
 Open **BotSubscription > Checkout** to select a page and save its settings.
@@ -107,7 +112,45 @@ In BotSubscription, check **Settings → Environment** for the project itself.
 WordPress reads this setting when loading checkout and rechecks it before
 creating new payments. A merchant in a different environment is unavailable.
 
-## Provision customer login
+## Verify your website
+
+Open **BotSubscription → Website verification** in the HTTPS WordPress
+admin area. The plugin checks the current site domain against your project.
+If the project already uses another domain, WordPress warns that replacing it
+moves customer login and payment returns to this site and requires explicit
+confirmation before requesting owner approval. Replacing an existing domain
+requires an unrestricted project key (`settings:write`) or the BotSubscription
+dashboard; a restricted `oauth:redirect-origin` key cannot replace another
+domain. The previous domain remains active until the owner approves and
+verification completes.
+
+1. Connect your project under **BotSubscription → Connection** first so website
+   verification uses your saved connection automatically. For advanced setups
+   before connecting checkout, expand **Verify with a separate one-time key
+   (advanced)** and enter a project ID with an `oauth:redirect-origin` or
+   unrestricted key. That form does not save the key and cannot replace the
+   payment recovery credential.
+2. Select **Check status**, then **Request owner approval** (or confirm the
+   warning and select **Replace domain and request approval** when switching
+   from another domain). The project owner approves in Telegram, Discord or by
+   email. Email links expire in 30 minutes. Opening a link alone does not
+   approve the request.
+3. Keep the screen open for automatic checks or return and select **Check
+   status**. If the owner approved but the proof failed, correct routing
+   and select **Retry website proof**. A failed status check never resends
+   the approval request.
+4. Confirm that **Customer login** and **Payment returns** both show
+   **Ready** for the selected site before testing a purchase.
+
+Route HTTPS GET requests for `/.well-known/botsubscription-redirect-proof`
+at the domain root to this WordPress installation. Preserve the query
+string, bypass caches and avoid redirects. This is especially important
+for subdirectory installs and hosts that block dot directories. The URL
+must remain reachable for future checks. A request without a nonce returns
+404. An `UNAVAILABLE` status is a failed read and never establishes readiness.
+Contact support if it persists.
+
+## Customer login requirements
 
 Public installations need a stable HTTPS login return URL. An exact
 `localhost`, `*.localhost`, `127.0.0.0/8`, or `::1` URL may use HTTP only when
@@ -120,14 +163,10 @@ The buyer does not need a WordPress account. BotSubscription returns to the
 selected checkout page after provider login, so production sites need a stable
 public HTTPS URL and local testing needs a stable exact loopback URL.
 
-This checkout uses the deployment's global OAuth exchange. Ask BotSubscription
-support to authorize the exact WordPress origin for both login and payment
-returns.
 Payment return authorization alone does not enable customer login. A successful
-connection check verifies the project's platform, but only starting login
-tests the selected page's return address.
+connection check verifies the project's platform. Test a real login separately.
 
-After provisioning, open the published page in a private browser window. The
+After verification, open the published page in a private browser window. The
 page displays exactly one **Log in with Discord** or **Log in with Telegram**
 action according to the project. A successful return removes the exchange
 fragment immediately and displays the catalog. The customer JWT stays

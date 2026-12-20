@@ -34,7 +34,7 @@ URL and publication status are reported separately under `checkout_page`.
 API connectivity and customer login readiness are separate checks. Discovering
 the project’s chat platform does not prove that its OAuth initializer accepts
 the selected checkout page. The administrator readiness notice shows that
-page’s return URL and explains the backend provisioning requirement.
+page’s return URL. Check **Website verification** for the project's current status.
 
 A missing or unpublished checkout page, or an unsupported return URL, disables
 login. Explicit local/development HTTP loopback URLs show a warning before
@@ -142,10 +142,9 @@ an error body with an HTTP 200 status. If the API origin itself is unavailable,
 restoring the WordPress page or replacing saved keys will not resolve it.
 
 The selected checkout page must resolve to a public HTTPS URL, or to an exact
-loopback URL under the explicit local/development exception. The
-BotSubscription deployment must allow its host and port as an OAuth return
-target. Ask BotSubscription support to authorize the login origin
-separately from payment returns. A locally unsuitable return
+loopback URL under the explicit local/development exception. Confirm both
+login and payment returns under **Website verification**. Loopback sites
+still need separate authorization for their host and port. A locally unsuitable return
 URL produces `LOGIN_RETURN_URL_UNAVAILABLE`. A rejected upstream initialization
 produces `LOGIN_INITIALIZATION_REJECTED`; use its diagnostic reference to find
 the cause instead of assuming every HTTP 400 means a missing return host.
@@ -221,6 +220,23 @@ currencies. Check the merchant credentials and currency whitelist in
 BotSubscription. WordPress keeps payment disabled until the gateway returns
 usable choices. The plan's pricing currency cannot replace a settlement code.
 
+## Checkout takes longer than expected
+
+Open **BotSubscription > Support > Checkout timings**. Expand a submission
+to compare WordPress startup, customer session validation, website verification,
+catalog and provider checks, local storage and payment creation. The total runs
+from the start of the PHP request through preparation of the checkout result.
+It excludes network transit to the browser. The browser's Performance panel
+records **BotSubscription checkout** from submission through any automatic
+recovery checks. An HTTP 201 means WordPress returned an attempt. Only the
+confirmed payment status establishes whether the buyer paid.
+
+After 35 seconds without a response, the browser checks WordPress for the
+same submission. Keep the tab open. If the result arrives, checkout continues
+automatically. If it is still missing after up to 100 more seconds, use the
+retry button in the same form. Closing the page ends the automatic lookup.
+A PHP worker terminated before returning may leave no timing record.
+
 ## Checkout remains pending
 
 Leave the attempt intact. A timeout is deliberately recoverable and retries use
@@ -228,8 +244,15 @@ the same idempotency key. Verify that WP-Cron runs, that the webhook URL is
 reachable, and that the configured key can read payment-request status. Run
 **Reconcile pending checkouts** and download the redacted support report.
 
-After ten minutes the browser stops active polling. Choose **Check payment
-status** to refresh the order. Reopening checkout shows plans. An attempt without an upstream ID
+The page shows the time to the next automatic check. **Check payment status**
+refreshes the order and starts a five-second cooldown. A longer countdown can
+appear when the service asks WordPress to wait. Automatic checks normally
+pause after ten minutes. For crypto payments they can continue until a minute
+after the payment window closes, up to one hour. The QR code and address
+disappear when the window closes. If you already paid, check the status
+before taking any further action.
+
+Reopening checkout shows plans. An attempt without an upstream ID
 stops automated replay after nine minutes to avoid crossing the upstream
 idempotency window with invented state. Its encrypted replay payload is deleted
 on the next checkout recovery or WP-Cron run; low-traffic sites should use a

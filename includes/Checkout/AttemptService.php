@@ -16,6 +16,7 @@ use BotSubscription\Checkout\Security\SecretProtector;
 use BotSubscription\Checkout\Security\UrlPolicy;
 use BotSubscription\Checkout\Storage\AttemptRepository;
 use BotSubscription\Checkout\Storage\OptionRepository;
+use BotSubscription\Checkout\Support\CheckoutTiming;
 use BotSubscription\Checkout\Support\Logger;
 use JsonException;
 use RuntimeException;
@@ -40,9 +41,37 @@ final class AttemptService {
 
 	/**
 	 * @param array<string, mixed> $input Validated public input.
-	 * @return array<string, mixed>
+	 * @return array<string, mixed>|null
 	 */
-	public function create( array $input, string $session_hash, CustomerContext $customer ): array {
+	public function lookup( array $input, string $session_hash, string $type ): ?array {
+		$key      = $this->uuid( $input['idempotency_key'] ?? null, 'INVALID_IDEMPOTENCY_KEY' );
+		$customer = $this->auth->local_customer_hash( $session_hash );
+		if ( null === $customer ) {
+			throw new CheckoutException( 'Sign in again.', 'AUTHENTICATION_REQUIRED', 401 );
+		}
+		$record = $this->attempts->find_by_idempotency_key( $key );
+		if ( null === $record ) {
+			return null;
+		}
+		if ( $this->options->project_id() !== $record['project_id'] ) {
+			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
+		}
+		$this->assert_session( $record, $session_hash );
+		$this->assert_customer( $record, $customer );
+		$this->assert_replay( $record, $input, $type );
+
+		// Status polling may replay an unresolved creation. Wait for the original writer instead.
+		if ( empty( $record['upstream_id'] ) && ! Status::is_terminal( $record['status'] ) ) {
+			return null;
+		}
+		return $this->public_view( $record );
+	}
+
+	/**
+	 * @param array<string,mixed> $input Validated public input.
+	 * @return array<string,mixed>
+	 */
+	public function create( array $input, string $session_hash, CustomerContext $customer, CheckoutTiming $timing ): array {
 		$idempotency_key = $this->uuid( $input['idempotency_key'] ?? null, 'INVALID_IDEMPOTENCY_KEY' );
 		$existing        = $this->attempts->find_by_idempotency_key( $idempotency_key );
 
@@ -62,7 +91,7 @@ final class AttemptService {
 			return $this->public_view( $existing );
 		}
 
-		$catalog      = $this->storefront->bootstrap( $customer->token(), $customer->customer_hash() );
+		$catalog      = $this->storefront->bootstrap( $customer->token(), $customer->customer_hash(), $timing );
 		$plan_id      = $this->uuid( $input['plan_id'] ?? null, 'INVALID_PLAN_ID' );
 		$plan         = $this->storefront->require_plan( $catalog['plans'], $plan_id );
 		$merchant_id  = $this->uuid( $input['merchant_account_id'] ?? null, 'INVALID_MERCHANT_ACCOUNT_ID' );
@@ -140,10 +169,12 @@ final class AttemptService {
 		$coupon_code = $this->coupon_code( $input['coupon_code'] ?? null );
 
 		if ( null !== $coupon_code ) {
+			$timing->start( 'coupon' );
 			$body['coupon_id'] = $this->coupon_id( $coupon_code, $plan, $customer );
 		}
 
 		if ( array_key_exists( 'replace_attempt_id', $input ) ) {
+			$timing->start( 'previous' );
 			$prior = $this->check_previous_payment( $input, $session_hash, $customer, 'plan', $method_id );
 			if ( null !== $prior ) {
 				return $prior;
@@ -151,7 +182,7 @@ final class AttemptService {
 		}
 
 		try {
-			return $this->persist_attempt( $body, $input, $session_hash, $customer, $attempt_id, $plan_id, $merchant, 'plan' );
+			return $this->persist_attempt( $body, $input, $session_hash, $customer, $attempt_id, $plan_id, $merchant, 'plan', $timing );
 		} catch ( CheckoutException $exception ) {
 			return $this->open_purchase( $exception, $input, $customer ) ?? throw $exception;
 		}
@@ -194,7 +225,7 @@ final class AttemptService {
 	 * @param array<string, mixed> $input Validated public input.
 	 * @return array<string, mixed>
 	 */
-	public function create_balance( array $input, string $session_hash, CustomerContext $customer ): array {
+	public function create_balance( array $input, string $session_hash, CustomerContext $customer, CheckoutTiming $timing ): array {
 		$key      = $this->uuid( $input['idempotency_key'] ?? null, 'INVALID_IDEMPOTENCY_KEY' );
 		$existing = $this->attempts->find_by_idempotency_key( $key );
 		if ( null !== $existing ) {
@@ -209,7 +240,7 @@ final class AttemptService {
 		if ( ! is_bool( $save ) ) {
 			throw new CheckoutException( 'Choose whether to save the payment method.', 'INVALID_SAVE_CONSENT', 422 );
 		}
-		$catalog   = $this->storefront->bootstrap( $customer->token(), $customer->customer_hash() );
+		$catalog   = $this->storefront->bootstrap( $customer->token(), $customer->customer_hash(), $timing );
 		$merchant  = $this->storefront->require_merchant_account( $catalog['merchant_accounts'], $merchant_id );
 		$method_id = isset( $input['payment_method_id'] ) && '' !== $input['payment_method_id'] ? $this->uuid( $input['payment_method_id'], 'PAYMENT_METHOD_INVALID' ) : null;
 		if ( null !== $method_id ) {
@@ -248,13 +279,14 @@ final class AttemptService {
 			$body['expected_gross_amount'] = DecimalAmount::normalize( $input['expected_gross_amount'], false );
 		}
 		if ( array_key_exists( 'replace_attempt_id', $input ) ) {
+			$timing->start( 'previous' );
 			$prior = $this->check_previous_payment( $input, $session_hash, $customer, 'balance', $method_id );
 			if ( null !== $prior ) {
 				return $prior;
 			}
 		}
 
-		return $this->persist_attempt( $body, $input, $session_hash, $customer, $attempt_id, null, $merchant, 'balance' );
+		return $this->persist_attempt( $body, $input, $session_hash, $customer, $attempt_id, null, $merchant, 'balance', $timing );
 	}
 
 	/**
@@ -289,7 +321,8 @@ final class AttemptService {
 	 * @param array<string, mixed> $merchant Validated merchant account.
 	 * @return array<string, mixed>
 	 */
-	private function persist_attempt( array $body, array $input, string $session_hash, CustomerContext $customer, string $attempt_id, ?string $plan_id, array $merchant, string $request_type ): array {
+	private function persist_attempt( array $body, array $input, string $session_hash, CustomerContext $customer, string $attempt_id, ?string $plan_id, array $merchant, string $request_type, CheckoutTiming $timing ): array {
+		$timing->start( 'save' );
 		$idempotency_key = $this->uuid( $input['idempotency_key'] ?? null, 'INVALID_IDEMPOTENCY_KEY' );
 		$merchant_id     = (string) $body['merchant_account_id'];
 		$now             = gmdate( 'Y-m-d H:i:s' );
@@ -351,10 +384,12 @@ final class AttemptService {
 			$this->logger->debug( 'request_payload_expiry_schedule_failed', array( 'attempt_id' => $attempt_id ) );
 		}
 
+		$timing->start( 'payment' );
 		try {
 			$response = 'balance' === $request_type
 				? $this->client->create_balance_topup( $body, $idempotency_key, $customer->token() )
 				: $this->client->create_payment_request( $body, $idempotency_key, $customer->token() );
+			$timing->start( 'result' );
 			return $this->apply_response( $record, $response, $merchant );
 		} catch ( ApiException $exception ) {
 			return $this->handle_creation_error( $record, $exception );
@@ -364,7 +399,7 @@ final class AttemptService {
 	/**
 	 * @return array<string, mixed>
 	 */
-	public function status( string $attempt_id, string $session_hash, bool $force = false ): array {
+	public function status( string $attempt_id, string $session_hash, bool $manual = false ): array {
 		$attempt_id = $this->uuid( $attempt_id, 'INVALID_ATTEMPT_ID' );
 		$record     = $this->attempts->find( $attempt_id );
 
@@ -378,7 +413,9 @@ final class AttemptService {
 			return $this->public_view( $record );
 		}
 
-		if ( ! $force && ! $this->poll_due( $record ) ) {
+		// An early read must never replay creation or bypass upstream backoff.
+		$early_read = $manual && ! empty( $record['upstream_id'] ) && empty( $record['last_error_code'] );
+		if ( ! $early_read && $this->poll_wait( $record ) > 0 ) {
 			return $this->public_view( $record );
 		}
 
@@ -409,60 +446,6 @@ final class AttemptService {
 
 			return $view;
 		}
-	}
-
-	/**
-	 * @return array<string, mixed>
-	 */
-	public function resume( string $attempt_id, string $session_hash, CustomerContext $customer ): array {
-		$attempt_id = $this->uuid( $attempt_id, 'INVALID_ATTEMPT_ID' );
-		$record     = $this->attempts->find( $attempt_id );
-		if ( null === $record ) {
-			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
-		}
-		$this->assert_session( $record, $session_hash );
-		$this->assert_customer( $record, $customer->customer_hash() );
-		if ( ! hash_equals( $this->options->project_id(), (string) $record['project_id'] ) ) {
-			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
-		}
-		if ( Status::is_terminal( (string) $record['status'] ) ) {
-			return $this->public_view( $record );
-		}
-		if ( ! $this->public_view( $record )['can_resume'] ) {
-			throw new CheckoutException( 'This checkout does not require a replacement payment link.', 'PAYMENT_RESUME_UNAVAILABLE', 409 );
-		}
-		$upstream_id = $this->uuid( $record['upstream_id'] ?? null, 'PAYMENT_RESUME_UNAVAILABLE' );
-		$response    = $this->client->resume_payment_request( $upstream_id, $customer->token() );
-		$resource    = $response->data();
-		if ( ! is_array( $resource ) || ( $resource['payment_request_id'] ?? null ) !== $upstream_id ) {
-			throw new CheckoutException( 'BotSubscription returned a different payment request.', 'PAYMENT_REQUEST_MISMATCH', 502 );
-		}
-		$this->assert_response_identifier( $resource, 'project_id', (string) $record['project_id'] );
-		$this->assert_response_plan( $resource, $record );
-		$this->assert_response_identifier( $resource, 'merchant_account_id', (string) $record['merchant_account_id'] );
-		$payable = true === ( $resource['reused'] ?? null ) && is_string( $resource['payment_url'] ?? null );
-		if ( ! array_key_exists( 'status', $resource ) || 'balance' === ( $record['request_type'] ?? 'plan' ) ) {
-			if ( ! array_key_exists( 'status', $resource ) && ! $payable ) {
-				throw new CheckoutException( 'BotSubscription returned an invalid checkout response.', 'INVALID_CHECKOUT_RESPONSE', 502 );
-			}
-			$status_response = $this->client->payment_request( $upstream_id, $customer->token() );
-			$status_resource = $status_response->data();
-			if ( ! is_array( $status_resource ) || ( $status_resource['payment_request_id'] ?? null ) !== $upstream_id ) {
-				throw new CheckoutException( 'BotSubscription returned a different payment request.', 'PAYMENT_REQUEST_MISMATCH', 502 );
-			}
-			if ( $payable ) {
-				$status_resource['payment_url'] = $resource['payment_url'];
-			}
-			$resource = $status_resource;
-		}
-		if ( ! is_string( $resource['status'] ?? null ) || ! in_array( $resource['status'], array( 'pending', 'authorized', 'completed', 'failed', 'cancelled', 'expired' ), true ) ) {
-			throw new CheckoutException( 'BotSubscription returned an invalid checkout status.', 'INVALID_CHECKOUT_RESPONSE', 502 );
-		}
-		if ( ! Status::is_terminal( $resource['status'] ) && ! $payable ) {
-			throw new CheckoutException( 'BotSubscription omitted the reusable checkout link.', 'INVALID_CHECKOUT_RESPONSE', 502 );
-		}
-		$response = new ApiResponse( $response->status(), $response->request_id(), array( 'data' => $resource ) );
-		return $this->apply_response( $record, $response, array( 'provider' => '' ) );
 	}
 
 	/**
@@ -741,7 +724,7 @@ final class AttemptService {
 		$view = $this->public_view( $updated );
 		if ( null !== $existing_upstream_id && 'pending' === ( $resource['status'] ?? null )
 			&& 'paypal' === ( $resource['provider'] ?? null ) && 'plan' === $view['request_type']
-			&& Status::PENDING === $view['status'] && 'none' === $view['action']['type'] && ! $view['can_resume'] ) {
+			&& Status::PENDING === $view['status'] && 'none' === $view['action']['type'] ) {
 			$view['replacement'] = array(
 				'plan_id'             => $updated['plan_id'],
 				'merchant_account_id' => $updated['merchant_account_id'],
@@ -760,16 +743,18 @@ final class AttemptService {
 			|| 408 === $exception->http_status()
 			|| 429 === $exception->http_status()
 			|| $exception->http_status() >= 500
-			|| ( 'SUBSCRIPTION_IN_PROGRESS' === $exception->error_code() && 409 === $exception->http_status() );
+			|| ( in_array( $exception->error_code(), array( 'SUBSCRIPTION_IN_PROGRESS', 'IDEMPOTENCY_KEY_IN_PROGRESS' ), true ) && 409 === $exception->http_status() );
 
-		$status = $retryable ? Status::PENDING : Status::FAILED;
+		$status     = $retryable ? Status::PENDING : Status::FAILED;
+		$poll_count = (int) $record['poll_count'] + ( $retryable ? 1 : 0 );
 
 		$this->attempts->update(
 			(string) $record['attempt_id'],
 			array(
 				'status'          => $status,
 				'last_error_code' => $this->bounded_code( $error_code ),
-				'next_poll_at'    => $retryable ? $this->next_poll_at( 0, $exception->retry_after_seconds() ) : null,
+				'poll_count'      => $poll_count,
+				'next_poll_at'    => $retryable ? $this->next_poll_at( $poll_count, $exception->retry_after_seconds() ) : null,
 				'request_payload' => $retryable ? (string) ( $record['request_payload'] ?? '' ) : null,
 				'updated_at'      => gmdate( 'Y-m-d H:i:s' ),
 			)
@@ -937,11 +922,8 @@ final class AttemptService {
 			'expires_at'      => $this->mysql_to_iso( (string) $record['expires_at'] ),
 			'poll_after'      => Status::is_terminal( (string) $record['status'] ) || $manual_reconciliation
 				? null
-				: PollingPolicy::next_delay( (int) $record['poll_count'] ),
-			'stale'           => false,
-			'can_resume'      => $hosted_actions && ! Status::is_terminal( (string) $record['status'] ) && 'none' === $action['type']
-				&& is_string( $record['upstream_id'] ?? null )
-				&& 1 === preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $record['upstream_id'] ),
+				: min( HOUR_IN_SECONDS, max( 1, $this->poll_wait( $record ) ?? PollingPolicy::next_delay( (int) $record['poll_count'] ) ) ),
+			'stale'           => ! empty( $record['last_error_code'] ) && ! empty( $record['next_poll_at'] ),
 			'can_cancel'      => $hosted_actions && ! Status::is_terminal( (string) $record['status'] ) && 'redirect' === $action['type']
 				&& is_string( $record['upstream_id'] ?? null )
 				&& 1 === preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i', $record['upstream_id'] ),
@@ -989,21 +971,22 @@ final class AttemptService {
 	/**
 	 * @param array<string, mixed> $record Local record.
 	 */
-	private function poll_due( array $record ): bool {
+	private function poll_wait( array $record ): ?int {
 		if ( empty( $record['next_poll_at'] ) ) {
-			return true;
+			return null;
 		}
 
 		$timestamp = strtotime( (string) $record['next_poll_at'] . ' UTC' );
 
-		return false === $timestamp || $timestamp <= time();
+		return false === $timestamp ? null : $timestamp - time();
 	}
 
 	private function next_poll_at( int $poll_count, ?int $upstream_delay = null ): string {
-		$delay               = $upstream_delay ?? PollingPolicy::next_delay( $poll_count );
+		$delay               = PollingPolicy::next_delay( $poll_count );
 		$jitter_basis_points = random_int( -1000, 1000 );
+		$wait                = max( $upstream_delay ?? 0, PollingPolicy::with_jitter( $delay, $jitter_basis_points ) );
 
-		return gmdate( 'Y-m-d H:i:s', time() + PollingPolicy::with_jitter( $delay, $jitter_basis_points ) );
+		return gmdate( 'Y-m-d H:i:s', time() + $wait );
 	}
 
 	private function uuid( mixed $value, string $error_code ): string {

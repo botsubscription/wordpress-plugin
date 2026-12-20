@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { isSourceFile, sourceFiles } = require('../../scripts/export-source.js');
+const { checkPluginFile, isPluginFile, isSourceFile, sourceFiles } = require('../../scripts/export-source.js');
 
 const root = path.resolve(__dirname, '../..');
 const ignoredDirectories = new Set(['.git', 'build', 'node_modules', 'vendor']);
@@ -74,11 +74,19 @@ test('local Markdown links resolve inside the repository', () => {
 
 test('release packaging excludes development-only paths', () => {
 	const script = fs.readFileSync(path.join(root, 'scripts/build-release.sh'), 'utf8');
-	const productionPaths = script.match(/^for path in (.+); do$/m)?.[1].split(/\s+/);
-	const productionDocuments = script.match(/^for document in (.+); do$/m)?.[1].split(/\s+/);
-	assert.deepEqual(productionPaths, ['assets', 'blocks', 'includes', 'templates', 'botsubscription-checkout.php', 'uninstall.php', 'readme.txt', 'CHANGELOG.md']);
-	assert.deepEqual(productionDocuments, ['setup.md', 'operations.md', 'troubleshooting.md', 'privacy.md', 'customization.md']);
-	const archivePattern = script.match(/^if unzip -Z1 "\$\{archive\}" \| rg -qi '([^']+)'; then$/m)?.[1];
+	assert.ok(script.includes('scripts/export-source.js" --plugin'));
+	assert.match(script, /rm -f "\$\{archive\}" "\$\{archive\}\.sha256"[\s\S]+export-source\.js" --plugin/);
+	const docs = ['setup.md', 'operations.md', 'troubleshooting.md', 'privacy.md', 'customization.md'];
+	for (const file of ['LICENSE', 'botsubscription-checkout.php', 'uninstall.php', 'readme.txt', 'CHANGELOG.md',
+		'assets/css/pass.svg', 'blocks/checkout/block.json', 'blocks/checkout/editor.js', 'includes/Plugin.php', 'templates/checkout.php',
+		...docs.map(name => 'docs/' + name)]) {
+		assert.ok(isPluginFile(file), file);
+	}
+	for (const file of ['tests/fixtures/theme/checkout.php', 'assets/vendor/script.js', 'includes/.env', 'blocks/checkout/auth.json',
+		'includes/site.php.bak', 'assets/debug.har', 'docs/api-contract.md', 'scripts/export-source.js', 'composer.lock']) {
+		assert.equal(isPluginFile(file), false, file);
+	}
+	const archivePattern = script.match(/^if unzip -Z1 "\$\{stage_dir\}\/plugin.zip" \| rg -qi '([^']+)'; then$/m)?.[1];
 	assert.ok(archivePattern, 'archive exclusion must inspect the ZIP listing case-insensitively');
 	assert.equal(archivePattern.split('|composer')[0], '(^|/)(tests|vendor|node_modules|scripts|build)(/|$)');
 	const forbidden = new RegExp(archivePattern, 'i');
@@ -86,6 +94,16 @@ test('release packaging excludes development-only paths', () => {
 		assert.ok(forbidden.test(name), name);
 	}
 	assert.equal(forbidden.test('plugin/includes/BuildInfo.php'), false);
+});
+
+test('release files must match regular blobs in the Git index byte for byte', () => {
+	const file = 'assets/js/checkout.js';
+	const bytes = Buffer.from('test content\n');
+	const entry = { mode: '100644', id: 'd670460b4b4aece5915caf5c68d12f560a9fe3e4' };
+	checkPluginFile(file, bytes, entry);
+	assert.throws(() => checkPluginFile(file, Buffer.from('local change'), entry), /Unstaged/);
+	assert.throws(() => checkPluginFile(file, bytes, { ...entry, mode: '120000' }), /regular file/);
+	assert.throws(() => checkPluginFile(file, bytes), /regular file/);
 });
 
 test('plugin text excludes em dashes and local home directories', () => {

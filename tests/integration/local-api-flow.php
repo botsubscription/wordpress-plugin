@@ -4,6 +4,7 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
 	exit( 1 );
 }
 
+use BotSubscription\Checkout\Api\ApiException;
 use BotSubscription\Checkout\Api\Client;
 use BotSubscription\Checkout\Config\ApiConfiguration;
 use BotSubscription\Checkout\Frontend\PortalPages;
@@ -16,9 +17,131 @@ use BotSubscription\Checkout\Support\Redactor;
 
 $options = new OptionRepository();
 $client  = new Client( $options, new SecretProtector(), new Logger( $options, new Redactor() ), new ApiTraceRecorder( new Redactor() ) );
-$local   = false;
-$calls   = 0;
-$filter  = static function ( $preempt, array $request, string $url ) use ( &$local, &$calls ) {
+delete_transient( Client::PREFERRED_ORIGIN_TRANSIENT );
+$failover_urls   = array();
+$failover_keys   = array();
+$failover_bodies = array();
+$failover_mode   = 'first_timeout';
+$failover        = static function ( $preempt, array $request, string $url ) use ( &$failover_urls, &$failover_keys, &$failover_bodies, &$failover_mode ) {
+	$failover_urls[]   = $url;
+	$failover_keys[]   = $request['headers']['Idempotency-Key'] ?? '';
+	$failover_bodies[] = $request['body'] ?? null;
+	if ( ! ApiConfiguration::is_allowed_url( $url ) || true !== $request['reject_unsafe_urls'] || 0 !== $request['redirection'] || true !== $request['sslverify'] ) {
+		throw new RuntimeException( 'Failover request violated API transport security boundary.' );
+	}
+	$attempt = count( $failover_urls );
+	if ( 'first_timeout' === $failover_mode && 1 === $attempt ) {
+		return new WP_Error( 'http_request_failed', 'cURL error 28: Connection timed out after 4000 milliseconds' );
+	}
+	if ( 'second_round' === $failover_mode && $attempt <= 2 ) {
+		return array(
+			'headers'  => array( 'content-type' => 'application/json' ),
+			'body'     => wp_json_encode(
+				array(
+					'ok'   => false,
+					'code' => 1 === $attempt ? 503 : 524,
+				)
+			),
+			'response' => array(
+				'code'    => 1 === $attempt ? 503 : 524,
+				'message' => 'Gateway error',
+			),
+			'cookies'  => array(),
+			'filename' => null,
+		);
+	}
+	if ( 'all_fail' === $failover_mode || 'mutation_timeout' === $failover_mode ) {
+		return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+	}
+
+	return array(
+		'headers'  => array( 'content-type' => 'application/json' ),
+		'body'     => wp_json_encode(
+			array(
+				'ok'   => true,
+				'code' => 200,
+			)
+		),
+		'response' => array(
+			'code'    => 200,
+			'message' => 'OK',
+		),
+		'cookies'  => array(),
+		'filename' => null,
+	);
+};
+add_filter( 'pre_http_request', $failover, 10, 3 );
+$client->ping();
+if ( array( 'https://api.botsubscription.com/v2/ping', 'https://api2.botsubscription.com/v2/ping' ) !== $failover_urls ) {
+	throw new RuntimeException( 'Timeout on primary API did not fail over immediately to api2.' );
+}
+$failover_urls = array();
+$failover_mode = 'healthy';
+$client->ping();
+if ( array( 'https://api2.botsubscription.com/v2/ping' ) !== $failover_urls ) {
+	throw new RuntimeException( 'Healthy failover route was not promoted for subsequent requests.' );
+}
+$failover_urls = array();
+$failover_mode = 'second_round';
+$client->ping();
+if ( array( 'https://api2.botsubscription.com/v2/ping', 'https://api.botsubscription.com/v2/ping', 'https://api2.botsubscription.com/v2/ping' ) !== $failover_urls ) {
+	throw new RuntimeException( 'Transient gateway failures did not rotate across routes and retry.' );
+}
+$failover_urls = array();
+$failover_mode = 'all_fail';
+$all_failed    = false;
+try {
+	$client->ping();
+} catch ( ApiException ) {
+	$all_failed = true;
+}
+if ( ! $all_failed || array( 'https://api2.botsubscription.com/v2/ping', 'https://api.botsubscription.com/v2/ping', 'https://api2.botsubscription.com/v2/ping', 'https://api.botsubscription.com/v2/ping' ) !== $failover_urls ) {
+	throw new RuntimeException( 'Safe reads did not bound failover retries to four rotating attempts.' );
+}
+$failover_urls   = array();
+$failover_mode   = 'mutation_timeout';
+$mutation_failed = false;
+try {
+	$client->exchange_customer_token( str_repeat( 'A', 43 ), 'https://shop.example.org', 'Test browser', false );
+} catch ( ApiException ) {
+	$mutation_failed = true;
+}
+if ( ! $mutation_failed || array( 'https://api2.botsubscription.com/v2/oauth/exchange' ) !== $failover_urls ) {
+	throw new RuntimeException( 'Non-retryable mutations must never auto-retry across failover routes.' );
+}
+$failover_urls = array();
+$failover_mode = 'healthy';
+$client->ping();
+if ( array( 'https://api.botsubscription.com/v2/ping' ) !== $failover_urls ) {
+	throw new RuntimeException( 'Failed mutation transport did not rotate the preferred route for the next call.' );
+}
+$failover_urls    = array();
+$failover_keys    = array();
+$failover_bodies  = array();
+$failover_mode    = 'first_timeout';
+$saved_before_mut = $options->all();
+$options->save( array_replace( $saved_before_mut, array( 'project_id' => '41000000-0000-4000-8000-000000000001' ) ) );
+$payment_key = wp_generate_uuid4();
+$client->create_payment_request(
+	array(
+		'plan_id'             => '51000000-0000-4000-8000-000000000001',
+		'merchant_account_id' => '61000000-0000-4000-8000-000000000001',
+	),
+	$payment_key,
+	str_repeat( 't', 40 )
+);
+$options->save( $saved_before_mut );
+if ( array( 'https://api.botsubscription.com/v2/projects/41000000-0000-4000-8000-000000000001/payment-requests', 'https://api2.botsubscription.com/v2/projects/41000000-0000-4000-8000-000000000001/payment-requests' ) !== $failover_urls
+	|| array( $payment_key, $payment_key ) !== $failover_keys
+	|| $failover_bodies[0] !== $failover_bodies[1] ) {
+	throw new RuntimeException( 'Idempotent mutation failover must reuse the exact Idempotency-Key and body across origins.' );
+}
+remove_filter( 'pre_http_request', $failover, 10 );
+delete_transient( Client::PREFERRED_ORIGIN_TRANSIENT );
+
+$local  = false;
+$calls  = 0;
+$filter = static function ( $preempt, array $request, string $url ) use ( &$local, &$calls ) {
 	++$calls;
 	$expected = $local ? 'http://127.0.0.1:8000/v2/ping' : 'https://api.botsubscription.com/v2/ping';
 	if ( $url !== $expected || ! $local !== $request['reject_unsafe_urls']

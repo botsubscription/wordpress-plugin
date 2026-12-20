@@ -139,9 +139,10 @@ foreach ( array( 'user_id', 'project_id', 'external_id', 'link' ) as $selector )
 	$assert( 400 === $response->get_status() && count( $chat_calls ) === $before, 'browser chat ownership or destination selectors are rejected: ' . $selector );
 }
 foreach ( array( '403', '404', '429', 'timeout', '401' ) as $chat_mode ) {
-	$before   = count( $chat_calls );
-	$response = $chat_post( 'join', $chat_input );
-	$assert( $response->get_status() >= 400 && count( $chat_calls ) === $before + 2, 'chat upstream failures do not retry or fall back to another authorization route: ' . $chat_mode );
+	$before         = count( $chat_calls );
+	$response       = $chat_post( 'join', $chat_input );
+	$expected_calls = 'timeout' === $chat_mode ? 1 + \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS : 2;
+	$assert( $response->get_status() >= 400 && count( $chat_calls ) === $before + $expected_calls, 'chat upstream failures remain bounded without falling back to another authorization route: ' . $chat_mode );
 	if ( '429' === $chat_mode ) {
 		$assert( 429 === $response->get_status(), 'chat rate limiting remains actionable' );
 	}

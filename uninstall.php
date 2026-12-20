@@ -39,6 +39,13 @@ $wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $botsubscription_checko
 
 delete_option( $botsubscription_checkout_option_name );
 delete_option( 'botsubscription_checkout_api_diagnostics' );
+foreach ( $wpdb->get_col( $wpdb->prepare( 'SELECT option_name FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( 'botsubscription_checkout_timing_' ) . '%' ) ) as $botsubscription_checkout_timing_name ) {
+	delete_option( $botsubscription_checkout_timing_name );
+}
+delete_option( 'botsubscription_checkout_origin_proof' );
+delete_option( 'botsubscription_checkout_origin_lock' );
+delete_transient( 'botsubscription_checkout_origin_status' );
+delete_transient( 'botsubscription_checkout_api_origin' );
 delete_option( 'botsubscription_checkout_schema_version' );
 delete_transient( 'botsubscription_checkout_login_rejection' );
 $botsubscription_checkout_rate_pattern         = $wpdb->esc_like( '_transient_botsubscription_checkout_rate_' ) . '%';

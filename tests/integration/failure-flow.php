@@ -283,9 +283,14 @@ $filter = static function (
 			);
 		}
 
-		if ( 'uncertain' === $mode && 1 === $create_calls ) {
-			$first_key  = $key;
-			$first_body = $body;
+		if ( 'uncertain' === $mode && $create_calls <= \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS ) {
+			if ( 1 === $create_calls ) {
+				$first_key  = $key;
+				$first_body = $body;
+			} else {
+				$assert( $first_key === $key, 'failover retry reuses idempotency key' );
+				$assert( $first_body === $body, 'failover retry reuses identical request body' );
+			}
 			return new WP_Error( 'http_request_failed', 'Synthetic timeout' );
 		}
 
@@ -306,6 +311,10 @@ $filter = static function (
 					),
 				)
 			);
+		}
+
+		if ( 'creating' === $mode ) {
+			return $response( 409, array( 'error' => array( 'error_code' => 'IDEMPOTENCY_KEY_IN_PROGRESS' ) ) );
 		}
 
 		if ( 'request_timeout' === $mode ) {
@@ -493,7 +502,7 @@ $assert(
 	false === wp_next_scheduled( PluginConfiguration::EXPIRE_REQUEST_HOOK, array( $uncertain_data['attempt_id'] ) ),
 	'recovery clears the request projection expiry schedule'
 );
-$assert( 2 === $create_calls, 'uncertain creation performs one bounded replay' );
+$assert( \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS + 1 === $create_calls, 'uncertain creation performs bounded failover and one recovery replay' );
 
 $mode             = 'hard_failure';
 $hard_idempotency = '81000000-0000-4000-8000-000000000002';
@@ -557,6 +566,16 @@ $timeout_row = $wpdb->get_row(
 	ARRAY_A
 );
 $assert( ! empty( $timeout_row['request_payload'] ) && ! empty( $timeout_row['next_poll_at'] ), 'HTTP timeout keeps the original request for scheduled recovery' );
+$mode         = 'creating';
+$before       = $create_calls;
+$check_create = new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $timeout_row['attempt_id'] );
+$check_create->set_header( 'X-BotSubscription-Refresh', '1' );
+$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() + 30 ) ), array( 'attempt_id' => $timeout_row['attempt_id'] ) );
+$assert( 200 === rest_do_request( $check_create )->get_status() && $before === $create_calls, 'manual checks cannot accelerate unresolved creation' );
+$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ), array( 'attempt_id' => $timeout_row['attempt_id'] ) );
+$check_create->remove_header( 'X-BotSubscription-Refresh' );
+$busy = rest_do_request( $check_create )->get_data()['data'];
+$assert( 'pending' === $busy['status'] && $busy['stale'] && $busy['poll_after'] >= 4, 'repeated in-progress creation increases the recovery delay' );
 
 $mode              = 'resource_mismatch';
 $mismatch_response = rest_do_request( $invalid_upstream_request( '81000000-0000-4000-8000-000000000003' ) );

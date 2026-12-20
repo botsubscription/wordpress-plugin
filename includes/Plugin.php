@@ -8,8 +8,11 @@ use BotSubscription\Checkout\Admin\AdminPage;
 use BotSubscription\Checkout\Admin\ConnectionController;
 use BotSubscription\Checkout\Admin\ConnectionValidator;
 use BotSubscription\Checkout\Admin\SupportController;
+use BotSubscription\Checkout\Admin\WebsiteController;
 use BotSubscription\Checkout\Api\Client;
 use BotSubscription\Checkout\Auth\CustomerSessionService;
+use BotSubscription\Checkout\Auth\OriginReadiness;
+use BotSubscription\Checkout\Auth\WebsiteProof;
 use BotSubscription\Checkout\Checkout\AttemptService;
 use BotSubscription\Checkout\Checkout\CouponPreviewService;
 use BotSubscription\Checkout\Checkout\EntitlementService;
@@ -95,6 +98,10 @@ final class Plugin {
 		);
 
 		$options->initialize();
+		$proof     = new WebsiteProof( $options, $protector );
+		$readiness = new OriginReadiness( $client, $options );
+		add_action( 'init', array( $proof, 'serve' ), 0 );
+		( new WebsiteController( $options, $protector, $client, $proof, $readiness ) )->register();
 
 		if ( PluginConfiguration::SCHEMA_VERSION !== (string) get_option( PluginConfiguration::SCHEMA_VERSION_OPTION, '' ) ) {
 			Schema::migrate();
@@ -103,7 +110,7 @@ final class Plugin {
 		( new AdminPage( $options, $protector, $connection_validator, $logger, $webhook_registration, $traces ) )->register();
 		( new ConnectionController( $options, $protector, $client, $connection_validator, $logger, $traces, $webhook_registration, $customer_sessions ) )->register();
 		( new SupportController( new Diagnostics( $options, $protector, $attempt_repository, $event_repository, $traces ), $redactor, $options, $client, $logger ) )->register();
-		( new PublicController( $options, $session, new RateLimiter(), $storefront, $attempts, $logger, $auth, $payment_methods, new CouponPreviewService( $client, $storefront ), new EntitlementService( $client ), new AccountService( $client, $url_policy ), new ChatAccessService( $client, $url_policy ), new BillingService( $client ), new BillingVisibilityService( $client, $options ) ) )->register();
+		( new PublicController( $options, $session, new RateLimiter(), $storefront, $attempts, $logger, $auth, $payment_methods, new CouponPreviewService( $client, $storefront ), new EntitlementService( $client ), new AccountService( $client, $url_policy ), new ChatAccessService( $client, $url_policy ), new BillingService( $client ), new BillingVisibilityService( $client, $options ), $readiness ) )->register();
 		( new WebhookController( $options, $protector, new WebhookVerifier(), $event_repository, $logger ) )->register();
 		( new ResponseHeaders() )->register();
 		( new PrivacyPolicy() )->register();

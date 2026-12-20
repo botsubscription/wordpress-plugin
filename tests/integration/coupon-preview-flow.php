@@ -66,7 +66,8 @@ foreach (
 	$before   = $preview_calls;
 	$response = rest_do_request( $auth_post( $preview_route, $preview_input, $preview_csrf ) );
 	$assert( $expected_status === $response->get_status(), 'coupon preview handles ' . $preview_mode . ' safely' );
-	$assert( $preview_calls === $before + 1, 'coupon rejection never retries anonymously or with a project key' );
+	$expected_calls = 'timeout' === $preview_mode ? \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS : 1;
+	$assert( $preview_calls === $before + $expected_calls, 'coupon rejection never retries anonymously or with a project key' );
 }
 $before   = $preview_calls;
 $response = rest_do_request( $auth_post( $preview_route, $preview_input + array( 'amount' => '0.01' ), $preview_csrf ) );

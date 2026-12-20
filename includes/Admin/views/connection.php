@@ -33,6 +33,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	<?php if ( $has_api_key && $this->is_uuid( (string) $settings['project_id'] ) ) : ?>
 		<div class="bs-admin-actions">
 			<?php $this->action_form( ConnectionController::CHECK_ACTION, __( 'Check connection', 'botsubscription-checkout' ), 'secondary' ); ?>
+			<a class="button button-primary" href="<?php echo esc_url( self::url( 'website' ) ); ?>"><?php esc_html_e( 'Verify website', 'botsubscription-checkout' ); ?></a>
 		</div>
 	<?php endif; ?>
 </section>
@@ -41,6 +42,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	<input type="hidden" name="settings_section" value="connection">
 	<?php wp_nonce_field( self::SAVE_ACTION . '_connection' ); ?>
 	<h2 id="botsubscription-connection"><?php esc_html_e( 'Credentials', 'botsubscription-checkout' ); ?></h2>
+	<?php if ( ! $has_api_key ) : ?>
+		<p><?php esc_html_e( 'Connect your BotSubscription project using an unrestricted project API key. After connecting, verify your website domain under Website verification.', 'botsubscription-checkout' ); ?></p>
+	<?php endif; ?>
 	<table class="form-table" role="presentation">
 		<tr>
 			<th scope="row"><label for="botsubscription-project-id"><?php esc_html_e( 'Project ID', 'botsubscription-checkout' ); ?></label></th>
@@ -97,7 +101,24 @@ if ( ! defined( 'ABSPATH' ) ) {
 			</tr>
 			<tr>
 				<th scope="row"><?php esc_html_e( 'API origin', 'botsubscription-checkout' ); ?></th>
-				<td><code><?php echo esc_html( $api_origin ); ?></code></td>
+				<td>
+					<code><?php echo esc_html( $api_origin ); ?></code>
+					<?php
+					try {
+						$botsubscription_checkout_failover_origins = array_slice( ApiConfiguration::origins(), 1 );
+					} catch ( \RuntimeException ) {
+						$botsubscription_checkout_failover_origins = array();
+					}
+					if ( array() !== $botsubscription_checkout_failover_origins ) :
+						?>
+						<p class="description">
+							<?php esc_html_e( 'Failover route:', 'botsubscription-checkout' ); ?>
+							<?php foreach ( $botsubscription_checkout_failover_origins as $botsubscription_checkout_failover_origin ) : ?>
+								<code><?php echo esc_html( $botsubscription_checkout_failover_origin ); ?></code>
+							<?php endforeach; ?>
+						</p>
+					<?php endif; ?>
+				</td>
 			</tr>
 		</tbody>
 	</table>

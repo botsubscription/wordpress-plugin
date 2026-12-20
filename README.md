@@ -6,9 +6,10 @@ customer-authenticated purchase channel while BotSubscription remains
 authoritative for plans, customers, payments, subscriptions, entitlements, and
 chat access.
 
-> **API origin:** the plugin connects to `https://api.botsubscription.com`.
-> BotSubscription must also authorize the WordPress site's HTTPS OAuth return
-> host; no project-level registration endpoint currently exists.
+> WordPress connects to `https://api.botsubscription.com` and uses
+> `https://api2.botsubscription.com` for eligible retries.
+> Use **BotSubscription → Website verification** to request owner approval for
+> your HTTPS site and check login and payment returns.
 
 ## Capabilities
 
@@ -52,7 +53,7 @@ compatibility.
 
 - WordPress 6.5 or newer; automated checks cover WordPress 6.5 and 7.0.
 - PHP 8.2 or newer; automated checks cover PHP 8.2 and 8.4.
-- A public HTTPS checkout page and an upstream-provisioned OAuth return host in
+- A public HTTPS checkout page and an authorized return host in
   production. Exact loopback HTTP URLs are permitted only when WordPress is
   explicitly configured as a local or development environment.
 - Sodium or OpenSSL with AES-256-GCM for project and customer-session secrets.

@@ -1,3 +1,17 @@
+.botsubscription-checkout-admin.wrap .bs-website [hidden] { display: none; }
+.bs-website form label:not(.bs-website-confirm) { display: block; margin-block: 1rem; font-weight: 600; }
+.bs-website form input:not([type="hidden"], [type="checkbox"]) { display: block; width: 100%; margin-top: .5rem; font-weight: 400; }
+.botsubscription-checkout-admin p.bs-website-host { display: flex; align-items: center; gap: .6rem; font-size: 1.15rem; font-weight: 600; color: var(--bs-ink); }
+.bs-website-host .dashicons { color: var(--bs-accent); }
+.bs-website-message { border-radius: .65rem; background: var(--bs-tint); padding: 1rem; }
+.botsubscription-checkout-admin .bs-website-message.is-error { background: #fff0ef; color: #892a20; }
+.botsubscription-checkout-admin .bs-website-message.is-warning { border: 1px solid #ecd38c; background: #fef8e7; color: #6e4500; }
+.botsubscription-checkout-admin .bs-website-message.is-ok { background: #e3f7ef; color: #12553e; }
+.bs-website-replace { margin-top: 1rem; padding: .85rem 1rem; border: 1px solid #ecd38c; border-radius: .65rem; background: #fffdf5; }
+.bs-admin-card label.bs-website-confirm:has(> input[type="checkbox"]) { display: flex; align-items: flex-start; gap: .55rem; min-height: 0; margin: 0; font-weight: 500; color: var(--bs-ink); cursor: pointer; }
+.bs-admin-card .bs-website-confirm input[type="checkbox"] { flex: none; margin: .2rem 0 0; }
+.bs-website-advanced { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--bs-line); }
+
 .botsubscription-checkout-admin {
 	--bs-ink: #0b1626;
 	--bs-muted: #55657a;
@@ -62,9 +76,10 @@
 .botsubscription-checkout-admin.wrap .button-primary:hover { --bs-button-ink: #fff; --bs-button-fill: var(--bs-accent-dark); --bs-button-line: var(--bs-accent-dark); }
 .botsubscription-checkout-admin.wrap .button-delete { --bs-button-ink: #9c292d; --bs-button-line: #e4c2c2; }
 .botsubscription-checkout-admin.wrap .button-delete:hover { --bs-button-ink: #7d1f23; --bs-button-fill: #fdf1f0; --bs-button-line: #9c292d; }
+.botsubscription-checkout-admin.wrap .button:disabled { opacity: .55; cursor: not-allowed; }
 .botsubscription-checkout-admin.wrap .button > .dashicons { flex: none; width: 1rem; height: 1rem; margin: 0; font-size: 1rem; line-height: 1; }
 
-.bs-admin-bar, .bs-admin-brand, .bs-admin-actions, .bs-admin-card-actions {
+.bs-admin-bar, .bs-admin-brand, .bs-admin-bar-actions, .bs-admin-actions, .bs-admin-card-actions {
 	display: flex;
 	align-items: center;
 	gap: .75rem;
@@ -89,6 +104,9 @@
 }
 .bs-admin-environment, .bs-admin-kicker { text-transform: uppercase; font-weight: 650; letter-spacing: .1em; font-size: .69rem; line-height: 1; }
 .bs-admin-environment { padding: .35rem .55rem; background: #e1e8f0; color: #42546b; border-radius: .4rem; }
+.bs-admin-lockup { display: inline-flex; align-items: flex-start; gap: .3rem; }
+.bs-admin-version { color: var(--bs-muted); font-size: .72rem; font-weight: 600; letter-spacing: .02em; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.bs-admin-lockup + .bs-admin-environment { margin-inline-start: .35rem; }
 .botsubscription-checkout-admin .bs-admin-title { margin: .25rem 0 0; padding: 0; color: var(--bs-ink); font-size: 1.8rem; font-weight: 680; letter-spacing: -.04em; line-height: 1.2; }
 
 .botsubscription-checkout-admin .bs-admin-hero {
@@ -276,6 +294,18 @@
 .bs-admin-errors summary > .dashicons { grid-area: 1 / -2 / 2 / -1; color: var(--bs-accent); line-height: 1; }
 .bs-admin-errors [open] > summary > .dashicons { transform: rotate(180deg); }
 .bs-admin-trace { display: grid; gap: .6rem; }
+.bs-timings details { border-top: 1px solid var(--bs-line); font-variant-numeric: tabular-nums; }
+.bs-timings summary { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; padding: .9rem 0; cursor: pointer; }
+.bs-timings summary::-webkit-details-marker { display: none; }
+.bs-timings summary .dashicons { color: var(--bs-accent); }
+.bs-timings details[open] .dashicons { transform: rotate(180deg); }
+.bs-timings time { color: var(--bs-muted); margin-inline-end: auto; font-size: .85rem; }
+.bs-timings .bs-duration { color: var(--bs-accent-dark); background: var(--bs-tint); padding: .2rem .55rem; border-radius: .45rem; }
+.bs-timings .bs-duration.is-slow { color: #774609; background: #fff1d2; }
+.bs-timings dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .6rem 1rem; margin: .25rem 0 1.25rem; }
+.bs-timings dd { display: flex; gap: .65rem; align-items: center; justify-content: flex-end; margin: 0; }
+.bs-timings progress { flex: 1; min-width: 0; height: .55rem; accent-color: var(--bs-accent); }
+.bs-timings dd span { min-width: 6rem; text-align: end; }
 .bs-admin-errors pre { margin: 0; padding: 1rem; border-radius: .65rem; background: #0b1626; color: #dcecfb; white-space: pre-wrap; font-size: .8rem; }
 .bs-admin-copy { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; }
 .botsubscription-checkout-admin.wrap .bs-admin-copy .button[hidden] { display: none; }

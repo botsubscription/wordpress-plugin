@@ -46,7 +46,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 						</ul>
 					</details>
 					<?php if ( ! LocalDevelopment::is_loopback_url( $page_url ) ) : ?>
-						<p class="description"><?php esc_html_e( 'Before customers can sign in with Discord or Telegram, BotSubscription must allow this site as a sign-in return address.', 'botsubscription-checkout' ); ?></p>
+						<p class="description"><a href="<?php echo esc_url( self::url( 'website' ) ); ?>"><?php esc_html_e( 'Verify this website for sign-in and payment returns', 'botsubscription-checkout' ); ?></a></p>
 					<?php endif; ?>
 					<details>
 						<summary><?php esc_html_e( 'Customer sign-in details', 'botsubscription-checkout' ); ?></summary>

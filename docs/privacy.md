@@ -22,6 +22,14 @@ is derived by BotSubscription from the JWT; WordPress never accepts a
 caller-supplied customer or platform user ID. Raw card details and wallet
 credentials do not pass through WordPress.
 
+Support displays up to 12 recent checkout timing records from the last
+24 hours. They contain the start time, operation type, HTTP status and
+durations only. They are stored locally, excluded from support reports
+and cleared on disconnect. Older records are pruned on new submissions
+and during daily cleanup. The browser measures submission duration locally.
+During recovery it sends the unchanged checkout form to the same WordPress
+site to match the original attempt. Lookup never forwards it to a provider.
+
 Read-only customer account views are implemented under the confirmed account
 contract. Their privacy boundary permits payment-history display, document
 metadata, membership dates and project balance only for the current user JWT.
@@ -99,6 +107,16 @@ Scheduled deletion requires the plugin to remain active and WP-Cron to run.
 The default uninstall policy preserves operational records until the plugin is
 reinstalled; sites that do not need recovery should enable deletion before
 uninstalling.
+
+Website verification sends the site's HTTPS hostname to BotSubscription.
+The owner may receive a confirmation request through a bot or email.
+WordPress stores the hostname, API origin, project and proposal IDs, proof
+path and encrypted proof secret in a non-autoloaded option. The proof
+endpoint returns only a signature. The proof survives key rotation. After
+disconnecting, remove it separately under **Website verification** when
+retiring the site. Opt-in uninstall deletion also clears it. Verification requests
+are excluded from API diagnostics. The separate verification key is used
+only while the setup form is open and is never saved as a checkout key.
 
 The plugin also keeps a non-autoloaded ring of the twelve most recent
 eligible BotSubscription API exchanges for administrator diagnostics. It may contain the

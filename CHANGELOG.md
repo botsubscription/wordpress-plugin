@@ -6,6 +6,21 @@ semantic version numbers; unreleased changes are collected under an
 
 ## Unreleased
 
+## 0.7.1
+
+- Give payment providers more room, show the signed-in service clearly and make long lists of settlement currencies searchable.
+- Show the amount, network, payment address and QR code together. Hide expired instructions without deciding the payment outcome.
+- Let buyers check payment status between automatic checks, display the next check and keep polling through longer crypto payment windows.
+
+## 0.7.0
+
+- Check the original payment or top-up after a browser timeout or lost response without submitting another payment.
+- Show per-step checkout timings on the Support screen, including requests that ran longer than the browser deadline.
+- Add website verification with owner approval, explicit domain replacement confirmation, automatic status checks and a persistent HTTPS ownership proof.
+- Rotate outbound API reads and replay-safe idempotent mutations automatically between `api.botsubscription.com` and `api2.botsubscription.com` on transport timeouts or transient gateway failures, reusing stable UUID `Idempotency-Key`s within bounded per-attempt and total timeouts.
+- Remove the unused `POST .../resume` checkout action; unpaid payments resume via `GET /payment-requests/:id` (`payment_url`) and hosted cancellation remains disabled by default until supported by the API.
+- Guide disconnected administrators to **Connection** first on the Website verification screen, moving separate one-time key verification behind an advanced disclosure.
+- Add direct **BotSubscription Dashboard** (`https://dash.botsubscription.com`) links to the WordPress admin sidebar submenu, plugin header bar, and Overview screen, and display the installed plugin version in the admin header bar.
 - Connect to the production API at `https://api.botsubscription.com`. A loopback API override remains available on sites that WordPress reports as local or development.
 - Remove compatibility with pre-release builds: the old settings-page redirect, the first encrypted-secret format and a stored report-status repair. Sites that ran those builds must save their credentials again.
 - Buyer messages refer to "this site" instead of the project.

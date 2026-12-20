@@ -32,7 +32,29 @@ function check( bool $condition, string $message ): void {
 }
 
 check( 'https://api.botsubscription.com' === ApiConfiguration::base_url(), 'The API origin is centralized.' );
+check( 'https://dash.botsubscription.com' === ApiConfiguration::dashboard_url(), 'The BotSubscription Dashboard URL is centralized.' );
+check(
+	array( 'https://api.botsubscription.com', 'https://api2.botsubscription.com' ) === ApiConfiguration::origins(),
+	'Production exposes the primary and failover API origins.'
+);
 check( 'https://api.botsubscription.com/v2/ping' === ApiConfiguration::url( '/v2/ping' ), 'API paths stay on the configured origin.' );
+check(
+	'https://api2.botsubscription.com/v2/ping' === ApiConfiguration::url_for_origin( 'https://api2.botsubscription.com', '/v2/ping' ),
+	'Allowlisted failover origin URLs are constructed safely.'
+);
+check(
+	ApiConfiguration::is_allowed_url( 'https://api.botsubscription.com/v2/ping' )
+	&& ApiConfiguration::is_allowed_url( 'https://api2.botsubscription.com/v2/ping' )
+	&& ! ApiConfiguration::is_allowed_url( 'https://api2.botsubscription.com.example/v2/ping' ),
+	'Allowed API URL checks match only configured origins.'
+);
+$unapproved_origin_rejected = false;
+try {
+	ApiConfiguration::url_for_origin( 'https://api3.botsubscription.com', '/v2/ping' );
+} catch ( InvalidArgumentException ) {
+	$unapproved_origin_rejected = true;
+}
+check( $unapproved_origin_rejected, 'Unapproved API origins are rejected.' );
 
 foreach ( array(
 	array( '00012.5000', '12.5' ),
@@ -248,6 +270,7 @@ foreach ( array( 'production', 'staging' ) as $environment ) {
 foreach ( array( 'local', 'development' ) as $environment ) {
 	$GLOBALS['botsubscription_checkout_test_environment_type'] = $environment;
 	check( ApiConfiguration::has_local_override(), 'An explicit local API override is active only in development environments.' );
+	check( array( 'http://127.0.0.1:8000' ) === ApiConfiguration::origins(), 'Local API override disables public failover routes.' );
 	check( 'http://127.0.0.1:8000/v2/ping' === ApiConfiguration::url( '/v2/ping' ), 'Local API paths preserve the selected port.' );
 }
 

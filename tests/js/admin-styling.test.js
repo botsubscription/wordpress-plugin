@@ -72,6 +72,7 @@ test('form labels are offset to the center of the first control in their row', (
 
 test('the admin header and sidebar menu carry the BotSubscription logo', () => {
 	assert.match(page, /<a class="bs-admin-logo"[\s\S]{0,120}<svg[^>]*role="img" aria-label="BotSubscription"/);
+	assert.match(page, /<span class="bs-admin-lockup">\s*<a class="bs-admin-logo"[\s\S]*?<\/a>\s*<span class="bs-admin-version"><span class="screen-reader-text"><\?php esc_html_e\( 'Plugin version', 'botsubscription-checkout' \); \?> <\/span><\?php echo esc_html\( 'v' \. BOTSUBSCRIPTION_CHECKOUT_VERSION \); \?><\/span>\s*<\/span>\s*<span class="bs-admin-environment">/);
 	assert.match(page, /add_menu_page\([^;]*self::menu_icon\(\)/);
 	assert.match(page, /'data:image\/svg\+xml;base64,' \. base64_encode\( \$svg \)/);
 	assert.doesNotMatch(page, /dashicons-tickets-alt/);

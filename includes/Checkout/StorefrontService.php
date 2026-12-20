@@ -7,6 +7,7 @@ namespace BotSubscription\Checkout\Checkout;
 use BotSubscription\Checkout\Api\ApiResponse;
 use BotSubscription\Checkout\Api\Client;
 use BotSubscription\Checkout\Config\PluginConfiguration;
+use BotSubscription\Checkout\Support\CheckoutTiming;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -22,10 +23,13 @@ final class StorefrontService {
 	/**
 	 * @return array{plans: list<array<string, mixed>>, merchant_accounts: list<array<string, mixed>>, auth_restricted_total: int}
 	 */
-	public function bootstrap( string $customer_token = '', string $customer_hash = '' ): array {
+	public function bootstrap( string $customer_token = '', string $customer_hash = '', ?CheckoutTiming $timing = null ): array {
+		$timing?->start( 'catalog' );
 		$catalog = $this->catalog( $customer_token, $customer_hash );
+		$timing?->start( 'environment' );
 		// A mode change must take effect even while the catalog is cached.
 		$catalog['merchant_accounts'] = $this->matching_accounts( $catalog['merchant_accounts'], $this->payment_environment() );
+		$timing?->start( 'options' );
 		return $catalog;
 	}
 

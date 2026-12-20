@@ -76,8 +76,8 @@ styles apply without provider-specific overrides.
 
 ### Payment provider logos
 
-The plugin does not ship third-party logos. Each payment option shows a
-generic payment icon next to the provider's name. Elements that represent a
+The plugin does not ship third-party logos. Payment choices show the first
+letter of the provider label. Elements that represent a
 provider carry a `data-provider` attribute such as `paypal`, `paystack`,
 `stripe` or `fastspring`. To show official artwork, download it from the
 provider's brand resources, follow their usage guidelines, host the file with
@@ -88,13 +88,14 @@ your theme and set `--bs-logo`:
 	--bs-logo: url("/wp-content/themes/example-child/images/paypal.svg");
 }
 .botsubscription-checkout__merchants label[data-provider="paypal"]::before {
-	mask: none;
+	content: "";
 	background: var(--bs-logo) center / contain no-repeat;
 }
 ```
 
 The first rule covers saved payment methods and the payment summary. The second
-replaces the icon on the payment option itself.
+replaces the initial on the payment option itself. For the selected state,
+apply the same background to the label's `:has(input:checked)::before` rule.
 
 ## Template override
 

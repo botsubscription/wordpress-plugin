@@ -43,6 +43,10 @@ function harness(url = 'https://example.test/checkout', initialStorage = [], por
 			loginCancelled: 'Login cancelled', loginExpired: 'Link expired', loginUnavailable: 'Try again later',
 			sandboxMethod: 'Sandbox', liveMethod: 'Live payments',
 			confirmingReturn: 'Checking payment',
+			checkingPayment: 'Checking original payment',
+			nextAutomaticCheck: 'Next automatic check in %s s', checkAgain: 'Check again in %s s',
+			checkPaymentStatus: 'Check payment status', paymentWindowClosed: 'Window closed', copyAmount: 'Copy amount', copyAddress: 'Copy address',
+			selectedCurrency: 'Pay in %s', chooseCurrency: 'Choose a currency', loggedInTelegram: 'Signed in with Telegram',
 			pendingTitle: 'Payment pending', membershipReceipt: 'Payment received',
 			showAccess: 'Show chats', hideChats: 'Hide chats', joinChannel: 'Join channel', channel: 'Channel',
 			accountLinkRequired: 'Review account',
@@ -102,7 +106,7 @@ function formHarness(accounts, hideCoupon = false, slug = '', captureMethods = f
 		el.querySelector = selector => {
 			const name = /name="([^"]+)"/.exec(selector);
 			const matches = child => selector === 'button[type="submit"]' ? child.type === 'submit' : (!name || child.name === name[1]) && (!selector.includes(':checked') || child.checked)
-				&& (name || child.tag === selector);
+				&& (name || child.tag === selector.replace(':checked', ''));
 			const walk = parent => {
 				for (const child of parent.children) {
 					if (matches(child)) { return child; }
@@ -666,7 +670,7 @@ async function fundingHarness(provider = 'stripe', requirements = { email_requir
 	h.requests[h.requests.length - 1].resolve({ data: requirements });
 	await new Promise(setImmediate);
 	h.fundingInput = name => h.fundingForm.querySelector('input[name="balance_' + name + '"]');
-	h.fundingSelect = name => h.fundingForm.querySelector('select[name="balance_' + name + '"]');
+	h.fundingSelect = name => name === 'merchant_account_id' ? section(h.fundingForm, 'merchants') : h.fundingForm.querySelector('select[name="balance_' + name + '"]');
 	return h;
 }
 
@@ -749,10 +753,42 @@ test('checkout and funding label sandbox options and allow full network settleme
 	assert.deepEqual(merchantRows(shop.form).map(row => row.children[0].textContent), ['Crypto', 'Card']);
 	assert.equal(merchantRows(shop.form)[0].children[0].children[0].textContent, 'Sandbox');
 	assert.equal(shop.form.querySelector('input[name="merchant_account_id"]:checked').value, id);
-	assert.deepEqual(h.fundingSelect('merchant_account_id').children.map(option => option.textContent), ['Crypto (Sandbox)', 'Card']);
-	assert.equal(h.fundingSelect('merchant_account_id').value, id);
+	const funding = h.fundingSelect('merchant_account_id').children[1].children;
+	assert.deepEqual(funding.map(row => row.children[0].textContent), ['Crypto', 'Card']);
+	assert.equal(funding[0].children[0].children[0].textContent, 'Sandbox');
+	assert.equal(funding[0].children[1].checked, true);
 	assert.equal(shop.form.querySelector('select[name="pay_currency"]').value, 'USDTARBITRUM');
 	assert.equal(h.fundingSelect('pay_currency').value, 'USDTARBITRUM');
+});
+
+test('a currency search resets the choice and keeps a single keyboard stop in matching results', () => {
+	const h = formHarness();
+	const select = h.context.document.createElement('input');
+	const wrapper = h.context.document.createElement('div');
+	wrapper.firstElementChild = node('label');
+	Object.assign(select, { parentNode: wrapper, name: 'pay_currency', value: '' });
+	h.context.Event = class { constructor(type) { this.type = type; } };
+	select.dispatchEvent = event => assert.equal(event.type, 'change');
+	const codes = ['ADA', 'BTC', 'ETH', 'LTC', 'SOL', 'TRX', 'USDT', 'USDTBSC', 'USDTTRC20'];
+	h.checkout.replaceOptions(select, codes.map(value => ({ value, label: value })));
+	const picker = select.picker;
+	const search = picker.querySelector('input');
+	search.setCustomValidity = () => {};
+	search.value = 'usdt';
+	search.input();
+	const buttons = picker.children.at(-1).children.filter(b => !b.hidden);
+	assert.deepEqual(buttons.map(b => b.textContent), codes.slice(-3));
+	assert.deepEqual(buttons.map(b => b.tabIndex), [0, -1, -1]);
+	buttons[0].keydown({ key: 'ArrowLeft', preventDefault() {} });
+	assert.equal(select.value, 'USDTTRC20');
+	assert.equal(buttons[2].attributes['aria-checked'], 'true');
+	search.value = 'xyz';
+	search.input();
+	assert.equal(select.value, '');
+	assert.equal(picker.querySelector('p').hidden, false);
+	select.disabled = true;
+	buttons[1].click();
+	assert.equal(select.value, '');
 });
 
 test('a rejected return address unlocks funding without retrying a failed attempt', async () => {
@@ -904,6 +940,31 @@ test('funding saved methods load automatically and exclude cross-merchant or unu
 	h.checkout.stopPolling();
 });
 
+test('switching providers during a funding read loads the last selection without a manual retry', async () => {
+	const h = await fundingHarness('stripe', undefined, [
+		{ id, provider: 'stripe' }, { id: 'card', provider: 'paypal' }, { id: 'coin', provider: 'nowpayments' }
+	]);
+	const field = h.fundingSelect('merchant_account_id');
+	const choose = value => {
+		field.children[1].children.forEach(row => { row.children[1].checked = row.children[1].value === value; });
+		field.change();
+	};
+	choose('card');
+	const earlier = h.requests.at(-1);
+	choose(id);
+	choose('coin');
+	assert.equal(h.requests.at(-1), earlier);
+	earlier.resolve({ data: { email_required: false, settlement_currencies: ['USD'] } });
+	await new Promise(setImmediate);
+	const latest = h.requests.at(-1);
+	assert.equal(JSON.parse(latest.options.body).merchant_account_id, 'coin');
+	assert.equal(h.fundingForm.querySelector('button[type="submit"]').disabled, true);
+	latest.resolve({ data: { email_required: false, settlement_currencies: ['BTC'] } });
+	await new Promise(setImmediate);
+	assert.equal(h.fundingSelect('pay_currency').value, 'BTC');
+	assert.equal(h.fundingForm.querySelector('button[type="submit"]').disabled, false);
+});
+
 test('funding saved selection invalidates late hosted requirements and remains frozen across uncertain retries', async () => {
 	const h = await fundingHarness();
 	const methodId = '40000000-0000-4000-8000-000000000002';
@@ -952,7 +1013,7 @@ test('funding merchant changes reset saved selection and malformed refresh canno
 	const choice = h.fundingSelect('payment_method_id');
 	choice.value = methodId;
 	await choice.change();
-	h.fundingSelect('merchant_account_id').value = other;
+	h.fundingSelect('merchant_account_id').children[1].children.forEach(row => { row.children[1].checked = row.children[1].value === other; });
 	h.fundingSelect('merchant_account_id').change();
 	assert.equal(choice.value, '');
 	assert.equal(choice.children.length, 1);
@@ -1294,6 +1355,15 @@ test('Back links stay within canonical portal pages and never replay return para
 		assert.equal(h.back.hidden, true);
 	}
 	assert.equal(formHarness().back.hidden, true);
+});
+
+test('the signed-in account identifies Telegram even without a useful display name', () => {
+	const h = accountHarness();
+	h.checkout.bootstrapData.authentication = { authenticated: true, platform: 'telegram', display_name: ' Unknown ' };
+	h.checkout.renderIdentity(h.content);
+	const identity = section(h.content, 'authentication');
+	assert.equal(section(identity, 'customer-name'), undefined);
+	assert.equal(section(identity, 'authentication-status').textContent, 'Signed in with Telegram');
 });
 
 test('the menu shows a text-only customer name and exact zero balance without persisting either', async () => {
@@ -1687,6 +1757,85 @@ test('payment type is provider-scoped and a double submit keeps one logical atte
 	}
 });
 
+test('a browser timeout waits for the saved plan attempt and never posts a second order', async () => {
+	const h = harness();
+	const checkout = h.checkout;
+	checkout.state = machine.STATES.READY;
+	checkout.bootstrapData = { merchant_accounts: [] };
+	checkout.csrfToken = 'test';
+	const button = node();
+	const field = node();
+	const form = { elements: [field, button], reportValidity: () => true, querySelector: () => button };
+	h.context.FormData = class { entries() { return [['plan_id', id]]; } };
+	const calls = [];
+	const measures = [];
+	h.window.performance = { now: () => 10, measure: (name, options) => measures.push([name, options.start]) };
+	h.context.fetch = async (url, options) => {
+		calls.push({ url, options });
+		if (calls.length === 1) {
+			return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('Timeout'))));
+		}
+		return { ok: true, json: async () => ({ data: calls.length === 2 ? { waiting: true } :
+			{ attempt_id: id, request_type: 'plan', status: 'completed', poll_after: null } }) };
+	};
+	const event = { preventDefault() {}, currentTarget: form };
+	const payment = checkout.submit(event);
+	Array.from(h.timers.values())[0]();
+	await new Promise(setImmediate);
+	assert.equal(h.status.textContent, 'Checking original payment');
+	assert.equal(button.disabled && field.disabled, true);
+	await checkout.submit(event);
+	assert.equal(calls.length, 2);
+	Array.from(h.timers.values())[0]();
+	await payment;
+	assert.deepEqual(calls.map(c => c.url), ['/api/attempts', '/api/attempts/lookup', '/api/attempts/lookup']);
+	assert.ok(calls.every(c => c.options.body === calls[0].options.body && c.options.headers['X-BotSubscription-CSRF'] === 'test'));
+	assert.equal(checkout.state, machine.STATES.COMPLETED);
+	assert.deepEqual(measures, [['BotSubscription checkout', 10]]);
+	assert.equal(h.timers.size, 0);
+});
+
+test('gateway timeout recovers a top-up without a second payment submission', async () => {
+	const h = await fundingHarness();
+	h.fundingInput('amount').value = '15';
+	const pending = h.fundingForm.submit({ preventDefault() {} });
+	const original = h.requests.at(-1);
+	original.reject(Object.assign(new Error('Gateway timeout'), { status: 504 }));
+	await new Promise(setImmediate);
+	const lookup = h.requests.at(-1);
+	assert.equal(lookup.path, '/attempts/lookup');
+	assert.equal(lookup.options.body, original.options.body);
+	lookup.resolve({ data: { attempt_id: id, request_type: 'balance', status: 'completed', poll_after: null } });
+	await pending;
+	assert.equal(h.requests.filter(request => request.path === '/balance/topup').length, 1);
+	assert.equal(h.checkout.state, machine.STATES.COMPLETED);
+});
+
+test('recovery is bounded, honors backoff and cancels on teardown', async () => {
+	for (const scenario of ['stop', 'limit', 'backoff', 'decline']) {
+		const h = harness();
+		const paths = [];
+		const failure = Object.assign(new Error('Original'), { status: scenario === 'decline' ? 422 : 408 });
+		h.checkout.request = async path => {
+			paths.push(path);
+			if (paths.length === 1) throw failure;
+			if (scenario === 'backoff') throw Object.assign(new Error('Slow down'), { status: 429, retryAfter: 120 });
+			return { data: { waiting: true } };
+		};
+		const done = assert.rejects(h.checkout.sendPayment('/attempts', {}, node()), /Original/);
+		await new Promise(setImmediate);
+		if (scenario === 'stop') h.checkout.stopPolling();
+		for (let i = 0; i < 12 && h.timers.size; ++i) {
+			Array.from(h.timers.values())[0]();
+			await new Promise(setImmediate);
+		}
+		await done;
+		assert.equal(paths.length, { stop: 2, limit: 13, backoff: 2, decline: 1 }[scenario]);
+		assert.ok(paths.slice(1).every(p => p === '/attempts/lookup'));
+		assert.equal(h.timers.size, 0);
+	}
+});
+
 test('uncertain plan responses freeze the input and keep one attempt even without session storage', async () => {
 	for (const reply of [null, { attempt_id: id, status: 'completed', request_type: 'balance', poll_after: null }, { status: 'completed' }]) {
 		const h = harness();
@@ -1808,19 +1957,30 @@ test('signed-out completion leads back to the configured login without another p
 	assert.equal(h.content.children[0].attributes['data-login-platform'], 'discord');
 });
 
-test('crypto recovery displays network and ISO expiry without deciding payment status', () => {
+test('crypto instructions preserve exact values and remove payment details at the earlier QR deadline', async () => {
 	const h = harness();
 	h.checkout.state = machine.STATES.PENDING;
 	h.window.BotSubscriptionCheckoutConfig.messages.network = 'Network';
-	h.checkout.renderAction({ type: 'crypto', network: 'TRC20', expires_at: '2020-01-01T12:00:00+00:00', pay_address: '<untrusted-address>' });
+	const copies = [];
+	h.window.navigator = { clipboard: { writeText: async value => copies.push(value) } };
+	const expires = new Date(Date.now() + 60000).toISOString();
+	const action = { type: 'crypto', network: 'trc20', expires_at: new Date(Date.now() + 90000).toISOString(), pay_address: '<untrusted-address>',
+		crypto_amount: '0.000000012345678901', currency: 'usdt', qr_code: { expires_at: expires, image_url: 'https://example.org/qr' } };
+	h.checkout.renderAction(action);
 	const panel = h.content.children[0];
-	assert.equal(panel.children[0].textContent, 'Network: TRC20');
-	assert.equal(panel.children[1].children[0].dateTime, '2020-01-01T12:00:00+00:00');
-	assert.equal(panel.children[4].textContent, '<untrusted-address>');
+	const details = section(panel, 'instructions');
+	assert.equal(section(details, 'network').textContent, 'Network: TRC20');
+	assert.equal(section(details, 'deadline').children[0].dateTime, expires);
+	for (const field of details.children.filter(item => item.className?.endsWith('__transfer'))) { await field.children.at(-1).click(); }
+	assert.deepEqual(copies, [action.crypto_amount, action.pay_address]);
+	h.timers.get(h.checkout.expiryTimer)();
+	assert.equal(panel.children.length, 1);
+	assert.equal(panel.children[0].textContent, 'Window closed');
+	h.checkout.renderAction({ ...action, expires_at: '2020-01-01T12:00:00+00:00' });
+	assert.equal(h.content.children[1].children[0].textContent, 'Window closed');
 	assert.equal(h.checkout.state, machine.STATES.PENDING);
+	h.checkout.stopPolling();
 	assert.equal(h.timers.size, 0);
-	h.checkout.renderAction({ type: 'crypto', expires_at: 123, network: null });
-	assert.equal(h.content.children[1].children.length, 0);
 });
 
 test('conflicting creation offers owned status recovery without creating another payment', async () => {
@@ -1972,34 +2132,6 @@ test('unconfirmed cancellation preserves the hosted action and enforces retry de
 	h.checkout.stopPolling();
 });
 
-test('payment link recovery is deliberate, single-flight, and never creates another charge', async () => {
-	const h = harness();
-	h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
-	h.checkout.attempt = { attempt_id: id, status: 'pending', poll_after: 5, can_resume: true, action: { type: 'none' } };
-	h.storage.set('botsubscription_checkout_idempotency', 'existing-key');
-	h.checkout.renderAttempt();
-	const button = h.content.children.find(item => item.attributes['data-checkout-resume']);
-	const requests = [];
-	let resolve;
-	h.checkout.request = (path, options) => { requests.push({ path, options }); return new Promise(done => { resolve = done; }); };
-	assert.equal(requests.length, 0);
-	const pending = button.click();
-	await button.click();
-	await h.checkout.refreshAttempt(id);
-	assert.equal(requests.length, 1);
-	assert.equal(requests[0].path, '/attempts/' + id + '/resume');
-	assert.equal(requests[0].options.method, 'POST');
-	assert.equal(requests[0].options.body, '{}');
-	assert.equal(h.checkout.pollTimer, null);
-	resolve({ data: { attempt_id: id, status: 'action_required', poll_after: 5, can_resume: false, action: { type: 'redirect', url: 'https://payments.example/hosted' } } });
-	await pending;
-	assert.deepEqual(hostedPaymentLinks(h.content), ['https://payments.example/hosted']);
-	assert.equal(h.checkout.attempt.attempt_id, id);
-	assert.equal(h.storage.get('botsubscription_checkout_idempotency'), 'existing-key');
-	assert.equal(h.content.children.some(item => item.attributes['data-checkout-resume']), false);
-	h.checkout.stopPolling();
-});
-
 test('explicit payment status keeps navigation and never sends the buyer to the provider automatically', async () => {
 	const h = harness('https://example.test/checkout?botsubscription_attempt=' + id);
 	const data = { ...bootstrap().data, authentication: { authenticated: true, allowed_platforms: ['discord'], platform: 'discord' } };
@@ -2024,55 +2156,19 @@ test('explicit payment status keeps navigation and never sends the buyer to the 
 	h.checkout.stopPolling();
 });
 
-test('resume accepts authoritative completion and ignores responses after cleanup', async () => {
-	for (const cleanup of [false, true]) {
-		const h = harness();
-		h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
-		h.checkout.attempt = { attempt_id: id, status: 'pending', poll_after: null, can_resume: true, action: { type: 'none' } };
-		h.checkout.renderAttempt();
-		let resolve;
-		h.checkout.request = () => new Promise(done => { resolve = done; });
-		const pending = h.content.children[0].click();
-		if (cleanup) { h.checkout.stopPolling(); }
-		resolve({ data: { attempt_id: id, status: 'completed', poll_after: null, can_resume: false, action: { type: 'none' } } });
-		await pending;
-		assert.equal(h.checkout.state, cleanup ? machine.STATES.PENDING : machine.STATES.COMPLETED);
-		assert.equal(h.timers.size, 0);
-	}
-});
-
-test('failed resume preserves the attempt and retry delay across polling renders', async () => {
-	const h = harness();
-	h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
-	const attempt = { attempt_id: id, status: 'pending', poll_after: 5, can_resume: true, action: { type: 'none' } };
-	h.checkout.attempt = attempt;
-	h.checkout.renderAttempt();
-	let requests = 0;
-	h.checkout.request = async () => { requests++; throw Object.assign(new Error('Busy'), { retryAfter: 30 }); };
-	await h.content.children[0].click();
-	assert.equal(h.checkout.attempt, attempt);
-	assert.notEqual(h.checkout.pollTimer, null);
-	assert.equal(h.content.children[0].disabled, true);
-	h.checkout.renderAttempt();
-	await h.content.children[0].click();
-	assert.equal(requests, 1);
-	assert.equal(h.content.children[0].disabled, true);
-	h.checkout.stopPolling();
-	assert.equal(h.timers.size, 0);
-});
-
-test('failed recovery preserves a manual polling pause while enabling only a deliberate retry', async () => {
+test('failed cancellation preserves a manual polling pause while enabling only a deliberate retry', async () => {
 	for (const status of [409, 504]) {
 		const h = harness();
+		h.window.confirm = () => true;
 		h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
-		h.checkout.attempt = { attempt_id: id, status: 'pending', poll_after: null, can_resume: true, action: { type: 'none' } };
+		h.checkout.attempt = { attempt_id: id, status: 'action_required', poll_after: null, can_cancel: true, action: { type: 'redirect', url: 'https://payments.example/hosted' } };
 		h.checkout.renderAttempt();
 		const requests = [];
 		h.checkout.request = async (path, options) => {
 			requests.push({ path, options });
-			throw Object.assign(new Error('Recovery unavailable'), { status, retryAfter: 30 });
+			throw Object.assign(new Error('Cancellation unavailable'), { status, retryAfter: 30 });
 		};
-		const button = h.content.children.find(item => item.attributes['data-checkout-resume']);
+		const button = h.content.children.find(item => item.attributes['data-checkout-cancel']);
 		await button.click();
 		assert.equal(h.checkout.pollTimer, null);
 		assert.equal(h.checkout.attempt.poll_after, null);
@@ -2086,7 +2182,7 @@ test('failed recovery preserves a manual polling pause while enabling only a del
 		assert.equal(h.checkout.pollTimer, null);
 		assert.equal(requests.length, 1);
 		assert.equal(requests[0].options.method, 'POST');
-		assert.equal(requests[0].path, '/attempts/' + id + '/resume');
+		assert.equal(requests[0].path, '/attempts/' + id + '/cancel');
 		await button.click();
 		assert.equal(requests.length, 2);
 		assert.equal(h.checkout.pollTimer, null);
@@ -2094,17 +2190,59 @@ test('failed recovery preserves a manual polling pause while enabling only a del
 	}
 });
 
-test('resume rejects mismatched attempt identity without replacing the current payment', async () => {
+test('manual checks respect backoff on stale WordPress reads and rate limits', async () => {
 	const h = harness();
 	h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
-	const attempt = { attempt_id: id, status: 'pending', poll_after: null, can_resume: true, action: { type: 'none' } };
+	h.checkout.attempt = { attempt_id: id, status: 'pending', poll_after: 35, stale: true };
+	h.checkout.request = async () => ({ data: h.checkout.attempt });
+	await h.checkout.refreshAttempt(id, true);
+	assert.ok(h.checkout.nextRefreshAt - Date.now() > 33000);
+	assert.equal(h.checkout.refreshButton.disabled, true);
+	h.checkout.request = async () => { throw Object.assign(new Error(), { retryAfter: 70 }); };
+	await h.checkout.refreshAttempt(id);
+	assert.ok(h.checkout.nextRefreshAt - Date.now() > 68000);
+	h.checkout.stopPolling();
+	assert.equal(h.timers.size, 0);
+});
+
+test('a crypto poll after ten minutes does not renew the manual button cooldown', async () => {
+	const h = harness();
+	let now = Date.now();
+	h.context.Date = class extends Date { static now() { return now; } };
+	h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
+	const action = { type: 'crypto', expires_at: new Date(now + 1200000).toISOString() };
+	const attempt = { attempt_id: id, status: 'action_required', poll_after: 60, action };
 	h.checkout.attempt = attempt;
 	h.checkout.renderAttempt();
-	h.checkout.request = async () => ({ data: { attempt_id: '40000000-0000-4000-8000-000000000002', status: 'completed', poll_after: null } });
-	await h.content.children[0].click();
-	assert.equal(h.checkout.attempt, attempt);
-	assert.equal(h.checkout.state, machine.STATES.PENDING);
-	h.checkout.stopPolling();
+	const panel = section(h.content, 'action');
+	const requests = [];
+	h.checkout.request = async (path, options) => { requests.push(options); return { data: attempt }; };
+	h.checkout.refreshButton.click();
+	h.checkout.refreshButton.click();
+	await new Promise(setImmediate);
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0].headers['X-BotSubscription-Refresh'], '1');
+	assert.equal(h.checkout.refreshButton.disabled, true);
+	assert.equal(h.checkout.refreshButton.textContent, 'Check again in 5 s');
+	now += 5000;
+	h.timers.get(h.checkout.statusRefreshTimer)();
+	assert.equal(h.checkout.refreshButton.disabled, false);
+	now += 610000;
+	h.timers.get(h.checkout.pollTimer)();
+	await new Promise(setImmediate);
+	assert.equal(requests[1].headers, undefined);
+	assert.equal(section(h.content, 'action'), panel);
+	assert.equal(h.checkout.refreshButton.disabled, false);
+	assert.ok(h.checkout.pollTimer);
+	assert.equal(section(h.content, 'countdown').textContent, 'Next automatic check in 60 s');
+	now += 700000;
+	await h.checkout.refreshAttempt(id);
+	assert.equal(h.checkout.pollTimer, null);
+	assert.equal(h.checkout.refreshButton.disabled, false);
+	h.checkout.request = async () => ({ data: { attempt_id: id, status: 'completed', poll_after: null } });
+	h.checkout.refreshButton.click();
+	await new Promise(setImmediate);
+	assert.equal(h.checkout.state, machine.STATES.COMPLETED);
 });
 
 test('paused payment offers a status-only retry without creating another attempt', async () => {
@@ -2144,7 +2282,7 @@ test('mismatched completion response cannot complete the active payment', async 
 	assert.equal(h.checkout.state, machine.STATES.PENDING);
 	assert.equal(h.checkout.attempt.attempt_id, id);
 	assert.equal(h.checkout.attempt.status, 'pending');
-	assert.equal(h.content.children[0].disabled, true);
+	assert.equal(h.checkout.refreshButton.disabled, true);
 	h.checkout.stopPolling();
 	assert.equal(h.timers.size, 0);
 });
@@ -2265,6 +2403,17 @@ test('native pages use assigned permalinks and legacy links move to the publishe
 		await h.checkout.start();
 		assert.deepEqual(events, login ? ['login', pageUrls.documents] : [pageUrls.documents]);
 	}
+});
+
+test('pending website verification keeps memberships reachable without offering checkout', async () => {
+	const h = formHarness();
+	h.checkout.bootstrapData.website_pending = true;
+	const balance = node();
+	h.checkout.renderBalanceFunding(balance, 'USD');
+	assert.equal(balance.children[0].tag, 'p');
+	await h.checkout.renderReady();
+	assert.equal(h.content.children.some(item => item.tag === 'form'), false);
+	assert.equal(h.content.children.at(-1).href, 'https://example.test/checkout?bs_page=memberships');
 });
 
 test('checkout lists owned plans last as static cards and selects the first purchasable plan', async () => {
@@ -2572,6 +2721,22 @@ test('an error envelope under HTTP 200 is not treated as successful bootstrap da
 	assert.match(h.content.children[0].textContent, new RegExp(id));
 });
 
+test('login sends the callback project only for scoped keys and clears the fragment', async () => {
+	const key = 'x'.repeat(43);
+	for (const suffix of ['', '&projectId=' + id]) {
+		const h = harness('https://example.test/checkout#exchange=' + key + suffix);
+		assert.equal(h.window.location.href, 'https://example.test/checkout');
+		const exchanges = [];
+		h.checkout.request = async (path, options) => {
+			if (path === '/auth/context') return { data: { csrf_token: 'synthetic' } };
+			if (path === '/auth/exchange') exchanges.push(JSON.parse(options.body));
+			return bootstrap();
+		};
+		await h.checkout.start();
+		assert.deepEqual(exchanges, [suffix ? { key, project_id: id } : { key }]);
+	}
+});
+
 test('login returns distinguish cancellation, temporary errors and account conflicts without echoing provider text', async () => {
 	for (const [fragment, message] of [
 		['error=cancelled', 'Login cancelled'],
@@ -2581,7 +2746,10 @@ test('login returns distinguish cancellation, temporary errors and account confl
 		['error=CONFLICT&federationHandle=synthetic', 'Review account'],
 		['error=CONFLICT', 'Review account'],
 		['error=unknown', 'Try again later'],
-		['exchange=malformed', 'Link expired']
+		['exchange=malformed', 'Link expired'],
+		['exchange=' + 'x'.repeat(43) + '&projectId=', 'Link expired'],
+		['exchange=' + 'x'.repeat(43) + '&projectId=' + id + '&projectId=' + id, 'Link expired'],
+		['exchange=' + 'x'.repeat(43) + '&exchange=' + 'y'.repeat(43), 'Link expired']
 	]) {
 		const h = harness('https://example.test/checkout?plan=one#' + fragment + '&message=private');
 		assert.equal(h.window.location.href, 'https://example.test/checkout?plan=one');

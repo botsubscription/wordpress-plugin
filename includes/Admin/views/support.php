@@ -13,6 +13,7 @@ $botsubscription_checkout_reported = '' !== (string) $settings['last_support_rep
 <section class="bs-admin-card">
 	<?php $this->recent_errors(); ?>
 </section>
+<?php require __DIR__ . '/timings.php'; ?>
 <section class="bs-admin-card">
 	<h2><?php esc_html_e( 'Report a problem', 'botsubscription-checkout' ); ?></h2>
 	<p><?php esc_html_e( 'If checkout is not working as expected, send a diagnostic report to the BotSubscription team. When a customer gives you a support reference, include it in your message.', 'botsubscription-checkout' ); ?></p>

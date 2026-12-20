@@ -83,7 +83,7 @@ $http_filter = static function ( $preempt, array $request, string $url ) use ( $
 	$path             = (string) wp_parse_url( $url, PHP_URL_PATH );
 	$expected_api_key = 'save_invalid' === $operation ? $invalid_api_key : $api_key;
 
-	if ( ! str_starts_with( $url, ApiConfiguration::base_url() . '/v2/' ) ) {
+	if ( ! ApiConfiguration::is_allowed_url( $url ) || ! str_starts_with( $path, '/v2/' ) ) {
 		if ( isset( $request['headers']['X-Request-ID'] ) ) {
 			$fail( 'admin request left the configured API origin' );
 		}
@@ -385,6 +385,7 @@ if ( 'reset' === $operation ) {
 	( new OptionRepository() )->save( $settings );
 	delete_option( PluginConfiguration::API_DIAGNOSTICS_OPTION );
 	delete_transient( 'botsubscription_checkout_storefront' );
+	delete_transient( Client::PREFERRED_ORIGIN_TRANSIENT );
 	fwrite( STDOUT, "Admin flow reset.\n" );
 	exit( 0 );
 }
@@ -429,6 +430,37 @@ if ( 'verify_invalid' === $operation ) {
 	$markup = $render_admin();
 	$assert( str_contains( $markup, 'The API key was rejected' ), 'invalid credential guidance is not actionable' );
 	$assert( ! str_contains( $markup, $invalid_api_key ), 'invalid API key appears in administrator output' );
+	$assert( ! str_contains( $render_admin( 'connection' ), 'Verify your website first' ), 'disconnected connection screen stays focused on connecting credentials first' );
+	$_SERVER['HTTPS']     = 'on';
+	$site_url             = static fn() => 'https://shop.example.org';
+	add_filter( 'home_url', $site_url );
+	$disconnected_website = $render_admin( 'website' );
+	remove_filter( 'home_url', $site_url );
+	unset( $_SERVER['HTTPS'] );
+	$assert( str_contains( $disconnected_website, 'Connect your project first' ) && str_contains( $disconnected_website, 'class="bs-website-advanced"' ), 'disconnected website screen directs admins to connect first and keeps one-time keys under advanced disclosure' );
+	$overview_markup = $render_admin( 'overview' );
+	$assert( str_contains( $overview_markup, 'href="https://dash.botsubscription.com"' ) && str_contains( $overview_markup, 'Manage plans, payment providers, and project settings in BotSubscription.' ), 'admin header and overview link directly to the BotSubscription Dashboard' );
+	$assert( 1 === preg_match( '#</a>\s*<span class="bs-admin-version"><span class="screen-reader-text">Plugin version </span>v' . preg_quote( BOTSUBSCRIPTION_CHECKOUT_VERSION, '#' ) . '</span>\s*</span>\s*<span class="bs-admin-environment">#', $overview_markup ), 'admin header shows the plugin version beside the logo, before the environment badge' );
+	require_once ABSPATH . 'wp-admin/includes/plugin.php';
+	$menu_options = new OptionRepository();
+	$menu_redact  = new Redactor();
+	$menu_traces  = new ApiTraceRecorder( $menu_redact );
+	$menu_logger  = new Logger( $menu_options, $menu_redact );
+	$menu_client  = new Client( $menu_options, $protector, $menu_logger, $menu_traces );
+	$menu_page    = new AdminPage(
+		$menu_options,
+		$protector,
+		new ConnectionValidator( $menu_client, new StorefrontService( $menu_client ) ),
+		$menu_logger,
+		new WebhookRegistrationService( $menu_options, $protector, $menu_client ),
+		$menu_traces
+	);
+	$menu_page->add_page();
+	$dashboard_submenus = array_filter(
+		$GLOBALS['submenu']['botsubscription-checkout'] ?? array(),
+		static fn( array $item ): bool => 'https://dash.botsubscription.com' === ( $item[2] ?? '' )
+	);
+	$assert( array() !== $dashboard_submenus, 'sidebar submenu preserves the exact HTTPS BotSubscription Dashboard URL' );
 	fwrite( STDOUT, "Invalid credentials were rejected before storage.\n" );
 	exit( 0 );
 }
@@ -447,6 +479,30 @@ if ( 'verify_scoped_rejected' === $operation ) {
 }
 
 if ( 'verify_saved' === $operation ) {
+	$timer = new \BotSubscription\Checkout\Support\CheckoutTiming();
+	$timer->start( 'website' );
+	$timer->finish( false, 503 );
+	$timed = $render_admin( 'support' );
+	$assert( str_contains( $timed, 'Checkout timings' ) && str_contains( $timed, 'HTTP 503' ) && str_contains( $timed, '<dt>Website verification</dt>' ), 'support shows failed checkout steps' );
+	$overlapping = new \BotSubscription\Checkout\Support\CheckoutTiming();
+	( new \BotSubscription\Checkout\Support\CheckoutTiming() )->finish( true, 201 );
+	$overlapping->finish( false, 409 );
+	$assert( array( 409, 201, 503 ) === array_column( \BotSubscription\Checkout\Support\CheckoutTiming::recent(), 'status' ), 'overlapping submissions retain independent timing records' );
+	for ( $i = 0; $i < 13; ++$i ) {
+		( new \BotSubscription\Checkout\Support\CheckoutTiming() )->finish( false, 201 );
+	}
+	$assert( 12 === count( \BotSubscription\Checkout\Support\CheckoutTiming::recent() ), 'timing history stays bounded' );
+	\BotSubscription\Checkout\Support\CheckoutTiming::prune( true );
+	$assert( array() === \BotSubscription\Checkout\Support\CheckoutTiming::recent(), 'timings cleared on disconnect' );
+	$assert( ! str_contains( $render_admin( 'website' ), 'data-bs-website' ), 'HTTP does not offer verification' );
+	$_SERVER['HTTPS'] = 'on';
+	$site_url         = static fn() => 'https://shop.example.org';
+	add_filter( 'home_url', $site_url );
+	$website          = $render_admin( 'website' );
+	remove_filter( 'home_url', $site_url );
+	unset( $_SERVER['HTTPS'] );
+	$assert( str_contains( $website, 'data-bs-website' ) && ! str_contains( $website, 'name="key"' ) && ! str_contains( $website, 'bs-website-advanced' ) && ! str_contains( $website, $api_key ), 'connected website wizard uses saved credentials privately' );
+	$assert( str_contains( $website, 'data-bs-replace hidden' ) && str_contains( $website, 'name="confirm_replace"' ) && str_contains( $website, 'value="replace" hidden disabled' ), 'website wizard keeps domain replacement behind an explicit confirmation control' );
 	$settings = ( new OptionRepository() )->all();
 	$assert( true === $settings['hide_coupon_field'], 'coupon visibility was not saved' );
 	$assert( 1 === preg_match( '/<input\b[^>]*name="hide_coupon_field"[^>]*\schecked\s*=/', $render_admin( 'checkout' ) ), 'coupon visibility control was not checked' );

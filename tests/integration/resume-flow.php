@@ -7,29 +7,19 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
 }
 
 $resume_original = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $attempt_id ), ARRAY_A );
-$resume_calls    = 0;
 $resume_reads    = 0;
 $resume_mode     = 'payable';
-$resume_filter   = static function ( $preempt, array $args, string $url ) use ( &$resume_calls, &$resume_reads, &$resume_mode, &$customer_token, $payment_request_id, $assert, $http_response, $filter ) {
+$resume_filter   = static function ( $preempt, array $args, string $url ) use ( &$resume_reads, &$resume_mode, $api_key, $payment_request_id, $assert, $http_response, $filter ) {
 	$path = (string) wp_parse_url( $url, PHP_URL_PATH );
-	if ( str_ends_with( $path, '/payment-requests/' . $payment_request_id . '/resume' ) ) {
-		++$resume_calls;
-		$assert( 'POST' === $args['method'] && empty( $args['body'] ) && ! wp_parse_url( $url, PHP_URL_QUERY ), 'resume sends an empty POST without query parameters' );
-		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'resume uses only the customer credential' );
-		if ( 'timeout' === $resume_mode ) {
-			return new WP_Error( 'http_request_failed', 'Synthetic timeout' );
-		}
+	if ( 'GET' === $args['method'] && str_ends_with( $path, '/payment-requests/' . $payment_request_id ) ) {
+		++$resume_reads;
+		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $api_key, 'status-based resume reads use the project credential' );
 		$data = array(
-			'payment_request_id' => 'mismatch' === $resume_mode ? '70000000-0000-4000-8000-000000000098' : $payment_request_id,
-			'reused'             => true,
-			'payment_url'        => 'unsafe' === $resume_mode ? 'javascript:alert(1)' : 'https://checkout.stripe.com/c/pay/synthetic-resume',
+			'payment_request_id' => $payment_request_id,
+			'status'             => 'terminal' === $resume_mode ? 'completed' : 'pending',
+			'provider'           => 'stripe',
+			'payment_url'        => 'payable' === $resume_mode ? 'https://checkout.stripe.com/c/pay/synthetic-resume' : null,
 		);
-		if ( 'terminal' === $resume_mode ) {
-			$data = array(
-				'payment_request_id' => $payment_request_id,
-				'status'             => 'completed',
-			);
-		}
 		return $http_response(
 			200,
 			array(
@@ -38,85 +28,37 @@ $resume_filter   = static function ( $preempt, array $args, string $url ) use ( 
 			)
 		);
 	}
-	if ( 'GET' === $args['method'] && str_ends_with( $path, '/payment-requests/' . $payment_request_id ) ) {
-		++$resume_reads;
-		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'resume status confirmation retains customer authorization' );
-		return $http_response(
-			200,
-			array(
-				'ok'   => true,
-				'data' => array(
-					'payment_request_id' => $payment_request_id,
-					'status'             => 'pending',
-					'provider'           => 'stripe',
-				),
-			)
-		);
-	}
 	return $filter( $preempt, $args, $url );
 };
 remove_filter( 'pre_http_request', $filter, 10 );
 add_filter( 'pre_http_request', $resume_filter, 10, 3 );
-$resume_reset   = static function () use ( $wpdb, $attempt_id, $authenticated_session_hash ): void {
-	$wpdb->update(
-		Schema::attempts_table(),
-		array(
-			'status'         => 'pending',
-			'action_type'    => 'none',
-			'action_payload' => null,
-		),
-		array( 'attempt_id' => $attempt_id )
-	);
-	delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'resume|' . $authenticated_session_hash ), 0, 40 ) );
-};
-$resume_request = new WP_REST_Request( 'POST', '/botsubscription-checkout/v1/attempts/' . $attempt_id . '/resume' );
-$resume_request->set_header( 'content-type', 'application/json' );
-$resume_request->set_header( 'origin', home_url( '/' ) );
-$resume_request->set_header( 'x-botsubscription-csrf', (string) $bootstrap_data['csrf_token'] );
-$resume_request->set_body( '{}' );
-
-$resume_reset();
-$resume_response = rest_do_request( $resume_request );
+$wpdb->update(
+	Schema::attempts_table(),
+	array(
+		'status'         => 'pending',
+		'action_type'    => 'none',
+		'action_payload' => null,
+		'next_poll_at'   => gmdate( 'Y-m-d H:i:s', time() - 1 ),
+	),
+	array( 'attempt_id' => $attempt_id )
+);
+$resume_response = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $attempt_id ) );
 $resume_data     = $resume_response->get_data()['data'] ?? array();
-$assert( 200 === $resume_response->get_status() && ( $resume_data['attempt_id'] ?? '' ) === $attempt_id, 'resume preserves the owned local attempt' );
-$assert( 'action_required' === ( $resume_data['status'] ?? '' ) && 'redirect' === ( $resume_data['action']['type'] ?? '' ), 'resume restores the validated hosted action' );
-$assert( 1 === $resume_calls && 1 === $resume_reads && false === $resume_data['can_resume'], 'payable response without status uses one authoritative read and hides redundant resume control' );
-$assert( 429 === rest_do_request( $resume_request )->get_status() && 1 === $resume_calls, 'immediate repeated resume is throttled before another POST' );
-delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'resume|' . $authenticated_session_hash ), 0, 40 ) );
-$assert( 409 === rest_do_request( $resume_request )->get_status() && 1 === $resume_calls, 'usable hosted action rejects redundant resume before another POST' );
+$assert( 200 === $resume_response->get_status() && ( $resume_data['attempt_id'] ?? '' ) === $attempt_id, 'status-based resume preserves the owned local attempt' );
+$assert( 'action_required' === ( $resume_data['status'] ?? '' ) && 'redirect' === ( $resume_data['action']['type'] ?? '' ) && 'https://checkout.stripe.com/c/pay/synthetic-resume' === ( $resume_data['action']['url'] ?? '' ), 'unpaid GET payment_url restores the validated hosted checkout link' );
+$assert( 1 === $resume_reads && ! array_key_exists( 'can_resume', $resume_data ), 'resuming uses GET payment status without exposing a POST resume action' );
 
-foreach ( array( 'mismatch', 'unsafe', 'timeout' ) as $resume_mode ) {
-	$resume_reset();
-	$calls_before = $resume_calls;
-	$response     = rest_do_request( $resume_request );
-	$stored       = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $attempt_id ), ARRAY_A );
-	$assert( $response->get_status() >= 400 && 'pending' === $stored['status'] && empty( $stored['action_payload'] ), 'resume failure preserves recoverable pending state: ' . $resume_mode );
-	$assert( $calls_before + 1 === $resume_calls, 'resume never retries its POST automatically: ' . $resume_mode );
-}
 $resume_mode = 'terminal';
-$resume_reset();
-$terminal_resume = rest_do_request( $resume_request );
-$assert( 'completed' === ( $terminal_resume->get_data()['data']['status'] ?? '' ), 'resume accepts reconciled authoritative completion' );
-$assert( false === ( $terminal_resume->get_data()['data']['can_resume'] ?? null ), 'completed payment does not offer resume' );
-$calls_before = $resume_calls;
-delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'resume|' . $authenticated_session_hash ), 0, 40 ) );
-$assert( 200 === rest_do_request( $resume_request )->get_status() && $calls_before === $resume_calls, 'terminal attempt does not make another resume POST' );
+$wpdb->update(
+	Schema::attempts_table(),
+	array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ),
+	array( 'attempt_id' => $attempt_id )
+);
+$terminal_resume = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $attempt_id ) );
+$assert( 'completed' === ( $terminal_resume->get_data()['data']['status'] ?? '' ) && 'none' === ( $terminal_resume->get_data()['data']['action']['type'] ?? '' ), 'terminal GET with null payment_url clears hosted checkout actions' );
 
-$resume_reset();
-$invalid_csrf = clone $resume_request;
-$invalid_csrf->set_header( 'x-botsubscription-csrf', 'invalid' );
-$assert( 403 === rest_do_request( $invalid_csrf )->get_status(), 'resume requires valid CSRF proof' );
-foreach ( array(
-	'customer_hash' => str_repeat( 'd', 64 ),
-	'session_hash'  => str_repeat( 'e', 64 ),
-	'project_id'    => '40000000-0000-4000-8000-000000000099',
-) as $field => $value ) {
-	$resume_reset();
-	$wpdb->update( Schema::attempts_table(), array( $field => $value ), array( 'attempt_id' => $attempt_id ) );
-	$calls_before = $resume_calls;
-	$assert( 404 === rest_do_request( $resume_request )->get_status() && $calls_before === $resume_calls, 'resume rejects mismatched ownership before transport: ' . $field );
-	$wpdb->update( Schema::attempts_table(), array( $field => $resume_original[ $field ] ), array( 'attempt_id' => $attempt_id ) );
-}
+$legacy_resume = rest_do_request( new WP_REST_Request( 'POST', '/botsubscription-checkout/v1/attempts/' . $attempt_id . '/resume' ) );
+$assert( 404 === $legacy_resume->get_status(), 'removed POST resume route is not registered' );
 $wpdb->update( Schema::attempts_table(), $resume_original, array( 'attempt_id' => $attempt_id ) );
 remove_filter( 'pre_http_request', $resume_filter, 10 );
 add_filter( 'pre_http_request', $filter, 10, 3 );
@@ -205,7 +147,6 @@ foreach ( array( 'expired', 'completed', 'failed', 'cancelled' ) as $cancel_mode
 	$cancel_data     = $cancel_response->get_data()['data'] ?? array();
 	$assert( 200 === $cancel_response->get_status() && ( $cancel_data['status'] ?? '' ) === $cancel_mode, 'cancellation uses authoritative final status: ' . $cancel_mode );
 	$assert( false === $cancel_data['can_cancel'] && 'none' === $cancel_data['action']['type'], 'terminal cancellation clears provider action and cancellation control' );
-	$assert( false === $cancel_data['can_resume'], 'terminal cancellation does not offer resume' );
 	$assert( ! str_contains( wp_json_encode( $cancel_data ), $customer_token ) && ! str_contains( wp_json_encode( $cancel_data ), $api_key ), 'cancellation response contains no credentials' );
 	$calls_before = $cancel_calls;
 	delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'cancel|' . $authenticated_session_hash ), 0, 40 ) );

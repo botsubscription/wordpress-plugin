@@ -14,6 +14,7 @@ use BotSubscription\Checkout\Security\UrlPolicy;
 use BotSubscription\Checkout\Storage\AttemptRepository;
 use BotSubscription\Checkout\Storage\CustomerSessionRepository;
 use BotSubscription\Checkout\Storage\OptionRepository;
+use BotSubscription\Checkout\Support\CheckoutTiming;
 use BotSubscription\Checkout\Support\Logger;
 use RuntimeException;
 
@@ -37,7 +38,13 @@ final class CustomerSessionService {
 	) {
 	}
 
-	public function context( string $session_hash ): CustomerContext {
+	/** Local ownership check for reading a saved attempt. Never authorizes an upstream call. */
+	public function local_customer_hash( string $session_hash ): ?string {
+		$row = $this->sessions->find( $session_hash );
+		return null !== $row && $this->options->project_id() === $row['project_id'] ? (string) $row['customer_hash'] : null;
+	}
+
+	public function context( string $session_hash, ?CheckoutTiming $timing = null ): CustomerContext {
 		$this->assert_session_hash( $session_hash );
 		$row   = $this->sessions->find( $session_hash );
 		$token = '';
@@ -53,7 +60,8 @@ final class CustomerSessionService {
 		try {
 			$token    = $this->protector->decrypt( (string) ( $row['token_payload'] ?? '' ) );
 			$response = $this->client->customer_session( $token );
-			$context  = $this->authenticated_context( $response, $token );
+			$timing?->start( 'identity' );
+			$context = $this->authenticated_context( $response, $token );
 
 			if ( ! hash_equals( (string) $row['customer_hash'], $context->customer_hash() ) ) {
 				$this->sessions->delete( $session_hash );
@@ -85,8 +93,8 @@ final class CustomerSessionService {
 		}
 	}
 
-	public function require_context( string $session_hash ): CustomerContext {
-		$context = $this->context( $session_hash );
+	public function require_context( string $session_hash, ?CheckoutTiming $timing = null ): CustomerContext {
+		$context = $this->context( $session_hash, $timing );
 
 		if ( ! $context->authenticated() ) {
 			throw new AuthException( 'Log in to BotSubscription before starting checkout.', 'AUTHENTICATION_REQUIRED', 401 );
@@ -151,7 +159,7 @@ final class CustomerSessionService {
 		return $url;
 	}
 
-	public function exchange( string $exchange_key, string $user_agent, string $public_token ): CustomerContext {
+	public function exchange( string $exchange_key, string $user_agent, string $public_token, bool $scoped ): CustomerContext {
 		if ( self::EXCHANGE_KEY_LENGTH !== strlen( $exchange_key ) || 1 !== preg_match( '/^[A-Za-z0-9_-]{43}$/', $exchange_key ) ) {
 			throw new AuthException( 'The login exchange key is invalid or expired.', 'LOGIN_EXPIRED', 400 );
 		}
@@ -165,7 +173,7 @@ final class CustomerSessionService {
 		$token    = '';
 
 		try {
-			$exchange    = $this->client->exchange_customer_token( $exchange_key, $this->origin( $redirect ), $user_agent );
+			$exchange    = $this->client->exchange_customer_token( $exchange_key, $this->origin( $redirect ), $user_agent, $scoped );
 			$data        = $exchange->data();
 			$token_value = is_array( $data ) ? $this->token( $data['token'] ?? null ) : null;
 

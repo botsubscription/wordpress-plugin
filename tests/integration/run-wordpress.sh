@@ -118,6 +118,7 @@ else
 fi
 
 wp_cli eval-file "${test_path}/foundation.php"
+wp_cli eval-file "${test_path}/website-flow.php"
 wp_cli eval-file "${test_path}/local-api-flow.php"
 
 status=$(curl --silent \

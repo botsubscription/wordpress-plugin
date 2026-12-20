@@ -107,10 +107,9 @@ $filter = static function (
 	$payment_request_id,
 	$coupon_id
 ) {
-	$assert( str_starts_with( $url, ApiConfiguration::base_url() . '/v2/' ), 'upstream request uses configured origin' );
-
-	$method     = strtoupper( (string) ( $args['method'] ?? 'GET' ) );
-	$path       = (string) wp_parse_url( $url, PHP_URL_PATH );
+	$method = strtoupper( (string) ( $args['method'] ?? 'GET' ) );
+	$path   = (string) wp_parse_url( $url, PHP_URL_PATH );
+	$assert( ApiConfiguration::is_allowed_url( $url ) && str_starts_with( $path, '/v2/' ), 'upstream request uses configured origin' );
 	$request_id = wp_generate_uuid4();
 
 	if ( 'GET' === $method && '/v2/projects/' . $project_id . '/settings/environment' === $path ) {
@@ -123,13 +122,14 @@ $filter = static function (
 		return $http_response( 200, array( 'data' => array( 'environment' => $environment ) ) );
 	}
 
-	if ( 'POST' === $method && '/v2/oauth/exchange' === $path ) {
+	$exchange_path = $exchange_timeout ? '/v2/oauth/exchange' : '/v2/projects/' . $project_id . '/oauth/exchange';
+	if ( 'POST' === $method && $exchange_path === $path ) {
 		++$counts['exchange'];
 		$body = json_decode( (string) ( $args['body'] ?? '' ), true );
 		$assert( ! isset( $args['headers']['Authorization'] ), 'one-time login exchange omits project authorization' );
 		$assert( ( $args['headers']['Origin'] ?? '' ) === $login_origin, 'one-time login exchange preserves the exact return origin' );
 		$assert( ( $args['headers']['User-Agent'] ?? '' ) === $user_agent, 'one-time login exchange preserves the browser user agent' );
-		$assert( is_array( $body ) && 43 === strlen( (string) ( $body['key'] ?? '' ) ), 'one-time login exchange sends only the exchange key' );
+		$assert( is_array( $body ) && 1 === count( $body ) && 43 === strlen( (string) ( $body['key'] ?? '' ) ), 'one-time login exchange sends only the exchange key' );
 
 		if ( $exchange_timeout ) {
 			return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
@@ -613,6 +613,20 @@ $invalid_exchange = rest_do_request(
 $assert( 400 === $invalid_exchange->get_status(), 'malformed exchange key is rejected locally' );
 $assert( 0 === $counts['exchange'], 'malformed exchange key never reaches the upstream exchange' );
 
+foreach ( array( null, '', wp_generate_uuid4(), array( $project_id ) ) as $invalid_project ) {
+	$invalid_scope = rest_do_request(
+		$auth_post(
+			'/botsubscription-checkout/v1/auth/exchange',
+			array(
+				'key'        => str_repeat( 'X', 43 ),
+				'project_id' => $invalid_project,
+			),
+			$initial_csrf
+		)
+	);
+	$assert( 400 === $invalid_scope->get_status() && 0 === $counts['exchange'], 'invalid scope cannot consume a key' );
+}
+
 $exchange_timeout      = true;
 $exchange_count_before = $counts['exchange'];
 $timeout_exchange      = rest_do_request(
@@ -632,7 +646,10 @@ $exchange_key      = str_repeat( 'S', 43 );
 $exchange_response = rest_do_request(
 	$auth_post(
 		'/botsubscription-checkout/v1/auth/exchange',
-		array( 'key' => $exchange_key ),
+		array(
+			'key'        => $exchange_key,
+			'project_id' => $project_id,
+		),
 		$initial_csrf
 	)
 );
@@ -729,6 +746,16 @@ $create_request->set_body(
 		)
 	)
 );
+$lookup_input = $create_request->get_json_params();
+$lookup       = static function ( array $input, ?string $csrf = null ) use ( $auth_post, $bootstrap_data ) {
+	return rest_do_request( $auth_post( '/botsubscription-checkout/v1/attempts/lookup', $input, $csrf ?? $bootstrap_data['csrf_token'] ) );
+};
+$assert( 403 === $lookup( $lookup_input, 'bad' )->get_status(), 'lookup requires the session CSRF proof' );
+$assert( 400 === $lookup( $lookup_input + array( 'customer_id' => 'ignored' ) )->get_status(), 'lookup rejects ownership selectors' );
+$before_lookup = $counts;
+$waiting       = $lookup( $lookup_input );
+$assert( 202 === $waiting->get_status() && true === $waiting->get_data()['data']['waiting'] && $counts === $before_lookup, 'lookup waits locally before the attempt exists' );
+
 $create_response = rest_do_request( $create_request );
 $assert( 201 === $create_response->get_status(), 'attempt creation succeeds' );
 $create_data = $create_response->get_data()['data'] ?? null;
@@ -738,22 +765,59 @@ $assert( 'redirect' === ( $create_data['action']['type'] ?? '' ), 'hosted paymen
 $assert( ! str_contains( wp_json_encode( $create_data ), $api_key ), 'public attempt response contains no API key' );
 $attempt_id = (string) $create_data['attempt_id'];
 
+$before_lookup = $counts;
+$recovered     = $lookup( $lookup_input );
+$lookup_data   = $recovered->get_data()['data'];
+$assert( $lookup_data['poll_after'] <= $create_data['poll_after'], 'lookup reports the remaining wait' );
+$assert( array_replace( $lookup_data, array( 'poll_after' => $create_data['poll_after'] ) ) === $create_data && $counts === $before_lookup, 'lookup returns the original payment without a second API call' );
+$assert( 409 === $lookup( array_merge( $lookup_input, array( 'pay_currency' => 'EUR' ) ) )->get_status(), 'lookup rejects changed checkout details' );
+$timing = \BotSubscription\Checkout\Support\CheckoutTiming::recent()[0];
+$assert( 201 === $timing['status'] && isset( $timing['steps']['startup'], $timing['steps']['session'], $timing['steps']['identity'], $timing['steps']['website'], $timing['steps']['catalog'], $timing['steps']['payment'], $timing['steps']['result'] ), 'timing separates local checks from payment creation' );
+foreach ( array( $idempotency_key, $merchant_id, $plan_id, $attempt_id, 'buyer@example.invalid', $customer_token ) as $private_value ) {
+	$assert( ! str_contains( wp_json_encode( $timing ), $private_value ), 'timings exclude payment and customer data' );
+}
+
 $row = $wpdb->get_row(
 	$wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $attempt_id ),
 	ARRAY_A
 );
 $assert( is_array( $row ), 'attempt record exists' );
+foreach ( array( 'customer_hash', 'session_hash' ) as $owner_field ) {
+	$wpdb->update( Schema::attempts_table(), array( $owner_field => str_repeat( '0', 64 ) ), array( 'attempt_id' => $attempt_id ) );
+	$assert( 404 === $lookup( $lookup_input )->get_status(), 'lookup requires the original customer and browser session' );
+	$wpdb->update( Schema::attempts_table(), array( $owner_field => $row[ $owner_field ] ), array( 'attempt_id' => $attempt_id ) );
+}
 $assert( ( $row['customer_hash'] ?? '' ) === $expected_customer_hash, 'attempt ownership is bound to the authenticated customer' );
 $assert( null === $row['request_payload'], 'request projection is cleared after upstream ID is known' );
 $assert( ! str_contains( wp_json_encode( $row ), 'buyer@example.invalid' ), 'attempt record contains no plaintext email' );
 
 $status_request = new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $attempt_id );
+$manual_request = clone $status_request;
+$manual_request->set_header( 'X-BotSubscription-Refresh', '1' );
+$mode         = 'pending';
+$before_reads = $counts['status'];
+$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() + 55 ) ), array( 'attempt_id' => $attempt_id ) );
+$remaining = rest_do_request( $status_request )->get_data()['data']['poll_after'];
+$assert( $remaining > 50 && $remaining <= 55 && $before_reads === $counts['status'], 'automatic checks respect the stored next read time' );
+$assert( 200 === rest_do_request( $manual_request )->get_status() && $before_reads + 1 === $counts['status'], 'a manual check reads the known upstream payment early' );
+$assert( 429 === rest_do_request( $manual_request )->get_status() && $before_reads + 1 === $counts['status'], 'manual checks have a separate cooldown' );
+$wpdb->update(
+	Schema::attempts_table(),
+	array(
+		'last_error_code' => 'RATE_LIMITED',
+		'next_poll_at'    => gmdate( 'Y-m-d H:i:s', time() + 50 ),
+	),
+	array( 'attempt_id' => $attempt_id )
+);
+delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'manual_status|' . $authenticated_session_hash ), 0, 40 ) );
+$backoff = rest_do_request( $manual_request )->get_data()['data'];
+$assert( $backoff['stale'] && $backoff['poll_after'] > 45 && $before_reads + 1 === $counts['status'], 'cached status remains stale during upstream backoff' );
 foreach ( array( 'pending', 'authorized' ) as $mode ) {
 	$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ), array( 'attempt_id' => $attempt_id ) );
 	$observed = rest_do_request( $status_request )->get_data()['data'];
 	if ( 'pending' === $mode ) {
 		$assert( 'action_required' === $observed['status'] && $create_data['action'] === $observed['action'], 'pending status without a URL retains the encrypted hosted checkout action' );
-		$assert( ! $observed['can_cancel'] && ! $observed['can_resume'], 'pending checkout hides unsupported payment actions by default' );
+		$assert( ! $observed['can_cancel'] && ! array_key_exists( 'can_resume', $observed ), 'pending checkout hides unsupported payment actions by default' );
 		$reload = rest_do_request( $status_request )->get_data()['data'];
 		$assert( $create_data['action'] === $reload['action'], 'an immediate reload keeps the hosted link' );
 	} else {

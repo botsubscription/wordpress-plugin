@@ -3,7 +3,7 @@
  * Plugin Name: BotSubscription
  * Plugin URI: https://github.com/botsubscription/wordpress-plugin
  * Description: Connect WordPress to BotSubscription, with native checkout as the first module.
- * Version: 0.6.9
+ * Version: 0.7.1
  * Requires at least: 6.5
  * Requires PHP: 8.2
  * Author: BotSubscription
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'BOTSUBSCRIPTION_CHECKOUT_VERSION', '0.6.9' );
+define( 'BOTSUBSCRIPTION_CHECKOUT_VERSION', '0.7.1' );
 define( 'BOTSUBSCRIPTION_CHECKOUT_FILE', __FILE__ );
 define( 'BOTSUBSCRIPTION_CHECKOUT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'BOTSUBSCRIPTION_CHECKOUT_URL', plugin_dir_url( __FILE__ ) );

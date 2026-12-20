@@ -36,14 +36,15 @@ The plugin does not expose the server-held customer JWT to JavaScript, so it
 does not connect the browser to Socket.IO in this MVP. Status instead converges
 through:
 
-1. bounded browser polling for up to ten minutes;
+1. bounded browser polling for ten minutes, extended for crypto payment windows up to one hour;
 2. verified terminal payment webhooks;
 3. hourly scheduled reconciliation; and
 4. the administrator's **Reconcile pending checkouts** action.
 
-Polling uses increasing delays with jitter and honors bounded upstream retry
-hints. A transient upstream failure remains pending and is never presented as a
-definitive payment failure.
+Polling uses increasing delays with jitter. WordPress returns the remaining
+wait until its next read. **Check payment status** can request a fresh read of
+an existing payment once every five seconds per browser session. Automatic
+checks do not restart that cooldown. Both respect upstream retry hints.
 
 When checkout creation times out before an upstream ID is known, WordPress keeps
 the exact request encrypted and replays it with the same idempotency key. After

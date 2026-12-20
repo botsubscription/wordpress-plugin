@@ -81,6 +81,7 @@ final class Scheduler {
 	}
 
 	public function cleanup(): void {
+		\BotSubscription\Checkout\Support\CheckoutTiming::prune();
 		$attempt_count = $this->attempts->delete_expired();
 		$event_count   = $this->events->delete_expired();
 		$session_count = $this->customer_sessions->delete_expired();

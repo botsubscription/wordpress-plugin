@@ -19,8 +19,9 @@ $billing_profile['legal_consents'] = array( 'private' => true );
 $billing_profile['internal_data']  = 'must-not-escape';
 $billing_mode                      = 'normal';
 $billing_calls                     = array();
+$billing_keys                      = array();
 $billing_bodies                    = array();
-$billing_filter                    = static function ( $preempt, array $args, string $url ) use ( &$billing_profile, &$billing_mode, &$billing_calls, &$billing_bodies, $customer_token, $project_id, $http_response, $assert, $filter ) {
+$billing_filter                    = static function ( $preempt, array $args, string $url ) use ( &$billing_profile, &$billing_mode, &$billing_calls, &$billing_keys, &$billing_bodies, $customer_token, $project_id, $http_response, $assert, $filter ) {
 	$path = (string) wp_parse_url( $url, PHP_URL_PATH );
 	if ( '/v2/projects/' . $project_id . '/users/invoicing' !== $path ) {
 		return $filter( $preempt, $args, $url );
@@ -28,7 +29,10 @@ $billing_filter                    = static function ( $preempt, array $args, st
 	$billing_calls[] = $args['method'];
 	$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'billing reads and changes use customer authorization only' );
 	if ( 'PATCH' === $args['method'] ) {
-		$body             = json_decode( $args['body'], true );
+		$body = json_decode( $args['body'], true );
+		$key  = (string) ( $args['headers']['Idempotency-Key'] ?? '' );
+		$assert( wp_is_uuid( $key, 4 ), 'billing updates send a UUID idempotency key' );
+		$billing_keys[]   = $key;
 		$billing_bodies[] = $body;
 		if ( 'patch_timeout' === $billing_mode ) {
 			return new WP_Error( 'http_request_failed', 'Synthetic timeout' );
@@ -132,14 +136,18 @@ foreach ( array( 'missing_field', 'malformed' ) as $billing_mode ) {
 	$assert( $rejected, 'malformed billing profile is rejected: ' . $billing_mode );
 }
 foreach ( array( 'patch_timeout', 'get_timeout' ) as $billing_mode ) {
-	$before   = count( $billing_calls );
-	$rejected = false;
+	$before      = count( $billing_calls );
+	$before_keys = count( $billing_keys );
+	$rejected    = false;
 	try {
 		$billing_service->update( $billing_context, array( 'city' => 'Synthetic Pending City' ) );
 	} catch ( ApiException $exception ) {
 		$rejected = true;
 	}
-	$assert( $rejected && 1 === count( array_filter( array_slice( $billing_calls, $before ), static fn( $method ): bool => 'PATCH' === $method ) ), 'uncertain billing change never automatically repeats PATCH: ' . $billing_mode );
+	$expected_patches = 'patch_timeout' === $billing_mode ? Client::MAX_SAFE_ATTEMPTS : 1;
+	$patch_count      = count( array_filter( array_slice( $billing_calls, $before ), static fn( $method ): bool => 'PATCH' === $method ) );
+	$patch_keys       = array_unique( array_slice( $billing_keys, $before_keys ) );
+	$assert( $rejected && $patch_count === $expected_patches && 1 === count( $patch_keys ), 'billing PATCH failover reuses one idempotency key and never repeats after accepted PATCH: ' . $billing_mode );
 }
 $trace_data = wp_json_encode( $billing_traces->entries() );
 $assert( ! str_contains( $trace_data, 'Synthetic Billing Name' ) && ! str_contains( $trace_data, 'Synthetic Pending City' ) && ! str_contains( $trace_data, 'billing@example.invalid' ), 'billing profile data never enters diagnostic traces' );

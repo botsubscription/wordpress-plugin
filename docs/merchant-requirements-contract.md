@@ -121,8 +121,9 @@ creation continues to use the existing stable idempotency key.
 ## Public route boundaries
 
 The shared, unauthenticated `POST /v2/oauth/exchange` is an accepted exception to
-the project-route convention because project login requires it. It must never
-receive the site API key.
+the project-route convention for unscoped login keys. Scoped keys use
+`POST /v2/projects/{project_id}/oauth/exchange`. Neither route receives the
+site API key.
 
 Paddle's public HTML relay has a project identifier in a different position:
 `GET /v2/paddle-checkout/{project_id}/{merchant_account_id}`. It loads Paddle.js

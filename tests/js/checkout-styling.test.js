@@ -27,7 +27,7 @@ test('multiple plans use two columns only when enough space is available', () =>
 });
 
 test('checkout layout allows long translated content to wrap', () => {
-	assert.match(styles, /\.botsubscription-checkout__authentication\s*\{[^}]*flex-wrap: wrap;/);
+	assert.match(styles, /\.botsubscription-checkout__authentication\s*\{[^}]*grid-template-columns: auto minmax\(0, 1fr\);/);
 	assert.match(styles, /\.botsubscription-checkout__field\s*\{[^}]*min-width: 0;/);
 	assert.match(styles, /a\.wp-element-button\s*\{[^}]*max-width: 100%;[^}]*white-space: normal;/);
 	assert.match(styles, /__payment-methods\s*\{[^}]*min-width: 0;/);
@@ -60,6 +60,11 @@ test('the default checkout palette shares the administration brand blues', () =>
 
 test('theme motion is suppressed inside checkout when reduced motion is requested', () => {
 	assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[\s\S]*animation-iteration-count: 1 !important;/);
+});
+
+test('payment choices reserve label space and drop initials in narrow checkout blocks', () => {
+	assert.match(styles, /__merchants > div \{\s*grid-template-columns: repeat\(auto-fit, minmax\(min\(100%, 14.5rem\), 1fr\)\)/);
+	assert.match(styles, /@container \(max-width: 17.99rem\)[\s\S]*__merchants label::before \{ display: none; \}/);
 });
 
 test('payment providers use a generic icon and no bundled third-party artwork', () => {

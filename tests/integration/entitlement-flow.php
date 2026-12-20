@@ -74,9 +74,10 @@ foreach ( array( 'active', 'duplicate', 'inactive' ) as $entitlement_mode ) {
 	$assert( 'no-store, private, max-age=0' === ( $response->get_headers()['Cache-Control'] ?? '' ), 'entitlement is never browser or shared-cacheable' );
 }
 foreach ( array( 'malformed', 'invalid_plan', 'timeout', 'forbidden' ) as $entitlement_mode ) {
-	$before   = $entitlement_calls;
-	$response = rest_do_request( $auth_post( $entitlement_route, array(), $entitlement_csrf ) );
-	$assert( $response->get_status() >= 400 && $entitlement_calls === $before + 1, 'unverifiable entitlement fails without retrying or claiming absent access' );
+	$before         = $entitlement_calls;
+	$response       = rest_do_request( $auth_post( $entitlement_route, array(), $entitlement_csrf ) );
+	$expected_calls = 'timeout' === $entitlement_mode ? \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS : 1;
+	$assert( $response->get_status() >= 400 && $entitlement_calls === $before + $expected_calls, 'unverifiable entitlement fails within bounded failover without claiming absent access' );
 }
 $entitlement_cookie = $_COOKIE[ $cookie_name ];
 unset( $_COOKIE[ $cookie_name ] );

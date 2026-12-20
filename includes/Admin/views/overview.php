@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace BotSubscription\Checkout\Admin;
 
+use BotSubscription\Checkout\Config\ApiConfiguration;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -42,6 +44,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 		<h2><?php esc_html_e( 'Manage your portal', 'botsubscription-checkout' ); ?></h2>
 		<?php
 		$botsubscription_checkout_shortcuts = array(
+			'website'  => array(
+				'admin-site-alt3',
+				$has_api_key
+					? __( 'Verify your domain for customer login and payment returns.', 'botsubscription-checkout' )
+					: __( 'Connect your project first, then verify your domain for login and payment returns.', 'botsubscription-checkout' ),
+			),
 			'checkout' => array( 'cart', __( 'Choose a page, customize the design and manage coupons.', 'botsubscription-checkout' ) ),
 			'pages'    => array( 'admin-page', __( 'Assign pages and share direct customer links.', 'botsubscription-checkout' ) ),
 			'data'     => array( 'privacy', __( 'Set retention periods and control diagnostic logging.', 'botsubscription-checkout' ) ),
@@ -56,6 +64,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 					<span class="dashicons dashicons-arrow-right-alt2" aria-hidden="true"></span>
 				</a>
 			<?php endforeach; ?>
+			<a class="bs-admin-shortcut" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( ApiConfiguration::dashboard_url() ); ?>">
+				<span class="dashicons dashicons-admin-settings" aria-hidden="true"></span>
+				<span><strong><?php esc_html_e( 'BotSubscription Dashboard', 'botsubscription-checkout' ); ?></strong><?php esc_html_e( 'Manage plans, payment providers, and project settings in BotSubscription.', 'botsubscription-checkout' ); ?></span>
+				<span class="dashicons dashicons-external" aria-hidden="true"></span>
+			</a>
 		</div>
 	</section>
 	<section class="bs-admin-card">

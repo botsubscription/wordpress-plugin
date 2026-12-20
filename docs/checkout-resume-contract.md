@@ -1,13 +1,20 @@
 # Hosted checkout recovery
 
-Contract revision 3. Payment creation returns the hosted URL. Status reads omit it. WordPress keeps the
-encrypted redirect for the same payment and provider while the status remains
-pending. Authorization or a terminal state removes the previous redirect.
+Contract revision 4. Payment creation and `GET /v2/projects/{project_id}/payment-requests/{payment_request_id}`
+supply a live `payment_url` while the request remains unpaid, and return `null`
+once it reaches a terminal state. WordPress keeps the encrypted redirect for
+the same payment and provider while the status remains pending. Authorization
+or a terminal state removes the previous redirect.
 
-The current API does not register resume or cancel actions for hosted
-payments. Leave the `botsubscription_checkout_hosted_actions`
-filter at its default of false unless both routes are confirmed on the
-deployed API. The optional contracts below are covered by synthetic tests.
+There is no separate resume endpoint.
+Resuming an unpaid checkout uses `GET /v2/projects/{project_id}/payment-requests/{payment_request_id}`
+to reopen its `payment_url`, or resubmits the same order within the provider's
+reuse window (reuse-url providers such as Paddle and PayPal return the live
+link; Stripe closes the old session and issues a new one).
+
+Hosted payment cancellation is disabled by default. Unpaid requests expire
+according to the provider's rules. Leaving the payment page does not cancel
+the order.
 
 Ordinary checkout visits start at plan selection. Only an explicit submission
 can navigate directly to a hosted payment. Status reads never redirect.
@@ -15,6 +22,23 @@ On a cancellation return WordPress checks the named attempt. Confirmed
 completion takes precedence. Otherwise a signed-in buyer returns to the
 ordinary plan form. Each new purchase uses a fresh idempotency key. Retries
 of an uncertain submission retain its original key and request body.
+
+## Interrupted submissions
+
+The browser can check the original form at the same-origin WordPress route
+`POST /botsubscription-checkout/v1/attempts/lookup`. The request uses the
+unchanged submission body and session CSRF proof. It must match the current
+project, unexpired local customer session, customer, operation and original
+request fingerprint. Only a matching stored result can continue checkout.
+HTTP 202 with `data.waiting` means the result is not yet available. Lookup
+never starts a payment, calls the provider or triggers reconciliation.
+
+Recovery is limited to the submitting view. After an interrupted response,
+the browser checks at most 12 times within 100 seconds, respecting server
+backoff. Normal status polling resumes once an upstream ID is known.
+The original controls remain locked during these checks. If no result
+arrives, the buyer can retry the same frozen request. A new page visit
+does not launch this recovery loop.
 
 BotSubscription decides whether to reuse, reject or supersede an order.
 The form sends no replacement identifier. The local `replace_attempt_id`
@@ -47,46 +71,19 @@ creates an independent payment. Both orders can remain payable. Require an
 explicit new hosted checkout and warn the buyer before submitting. Track
 the earlier order for reconciliation even when it no longer opens by default.
 
-## Optional hosted resume
-
-`POST /v2/projects/{project_id}/payment-requests/{payment_request_id}/resume`
-accepts an empty body and query. Customer authentication is restricted to the
-payment request owner. The plugin always uses the server-held customer token;
-the project credential is not substituted.
-
-A payable response contains the original `payment_request_id`, `payment_url`
-and `reused: true`. The backend checks provider state before returning a link.
-Paid or expired requests instead return their reconciled terminal state.
-This operation does not create another payment request.
-
-WordPress verifies the local browser session, customer and project before
-calling the action. Returned payment identifiers must match the existing
-attempt. If a payable response omits status, a customer-authenticated payment
-request read supplies the authoritative status before the link is exposed.
-Unknown statuses and unsafe provider URLs are rejected. API errors preserve
-the pending attempt and do not trigger an automatic POST retry.
-
-The public operation requires CSRF proof and is rate-limited. A deliberate
-recovery control appears only for nonterminal attempts with a known upstream
-identifier and no usable action. Existing payment idempotency and ownership
-remain unchanged. Terminal attempts do not invoke resume.
-
 ## Hosted payment cancellation
 
-`POST /v2/projects/{project_id}/payment-requests/{payment_request_id}/cancel`
-also accepts an empty body and query and restricts customer access to the
-payment request owner. The backend first expires the provider session, then
-changes the still-pending request to expired. A concurrent payment takes
-precedence. Providers that cannot safely cancel return HTTP 409.
+Leave `botsubscription_checkout_hosted_actions` at its default of `false`
+unless the API supports cancellation of the hosted payment. A provider must
+be able to void an existing authorization before cancelling a held payment.
 
 WordPress requires explicit confirmation, CSRF proof, the same session,
 customer and project ownership checks, and a known hosted action. Crypto
 instructions do not expose this control. A successful acknowledgement,
 including an empty HTTP 204 response, triggers an authoritative
 customer-authenticated payment request read. Cancellation never fabricates an
-expired status or treats acknowledgement as proof that payment did not occur.
-If the read still reports pending or authorized, the operation returns HTTP 409
-with `PAYMENT_CANCELLATION_UNCONFIRMED` and retains the existing payment action.
-An uncertain POST or follow-up read preserves the recoverable attempt; there
-is no automatic cancellation POST retry. Terminal attempts do not send a
-cancellation request. Cancelling a checkout does not cancel a subscription.
+expired or cancelled status or treats acknowledgement as proof that payment did
+not occur. If the read still reports pending or authorized, the operation
+returns HTTP 409 with `PAYMENT_CANCELLATION_UNCONFIRMED` and retains the
+existing payment action. Terminal attempts do not send a cancellation request.
+Cancelling a checkout does not cancel a subscription.

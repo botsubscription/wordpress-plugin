@@ -22,6 +22,8 @@
 
 		var result = {
 			exchange: values.get('exchange') || '',
+			projectId: values.get('projectId'),
+			ambiguous: values.getAll('exchange').length > 1 || values.getAll('projectId').length > 1,
 			error: (values.get('error') || '').toUpperCase(),
 			federationHandle: values.get('federationHandle') || '',
 			federationReason: (values.get('federationReason') || '').toUpperCase()
@@ -181,6 +183,41 @@
 		return { value: account.id, label: label };
 	}
 
+	function merchantChoices(fieldName, accounts) {
+		var field = document.createElement('fieldset');
+		field.className = 'botsubscription-checkout__merchants';
+		field.appendChild(text('legend', config.messages.choosePayment));
+		var choices = document.createElement('div');
+		field.appendChild(choices);
+		function update(accounts, prior) {
+			var preferred = accounts.find(function (item) { return item.id === prior; }) || accounts[0];
+			choices.replaceChildren();
+			accounts.forEach(function (item) {
+				var label = document.createElement('label');
+				var radio = document.createElement('input');
+				radio.type = 'radio';
+				radio.name = fieldName;
+				radio.value = item.id;
+				radio.required = true;
+				radio.checked = item === preferred;
+				label.setAttribute('data-provider', item.provider);
+				label.setAttribute('data-initial', Array.from((item.label || item.provider).trim())[0] || '');
+				var name = text('span', item.label || item.provider);
+				if (item.environment === 'sandbox' || (config.localApi && item.environment === 'production')) {
+					name.appendChild(text('small', item.environment === 'sandbox' ? config.messages.sandboxMethod : config.messages.liveMethod));
+				}
+				label.append(name, radio);
+				choices.appendChild(label);
+			});
+		}
+		function selected() {
+			var radio = choices.querySelector('input:checked');
+			return radio ? radio.value : '';
+		}
+		if (accounts) { update(accounts); }
+		return { field: field, selected: selected, update: update };
+	}
+
 	function validRequirements(data) {
 		if (!data || typeof data.email_required !== 'boolean') { return false; }
 		var currencies = data.settlement_currencies;
@@ -197,6 +234,14 @@
 	function validAttemptView(data, attemptId) {
 		return data && data.attempt_id === attemptId && ['submitting', 'pending', 'action_required', 'completed', 'failed', 'cancelled', 'expired'].indexOf(data.status) !== -1
 			&& (data.poll_after === null || (Number.isFinite(data.poll_after) && data.poll_after >= 1 && data.poll_after <= 3600));
+	}
+
+	function cryptoDeadline(action) {
+		if (!action || action.type !== 'crypto') { return 0; }
+		var deadlines = [action.expires_at, action.qr_code && action.qr_code.expires_at]
+			.filter(function (value) { return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value); })
+			.map(Date.parse).filter(Number.isFinite);
+		return deadlines.length ? Math.min.apply(null, deadlines) : 0;
 	}
 
 	function validAttemptId(value) {
@@ -332,9 +377,10 @@
 		}
 
 		if (authReturn) {
-			if (!authReturn.error && /^[A-Za-z0-9_-]{43}$/.test(authReturn.exchange)) {
+			if (!authReturn.error && !authReturn.ambiguous && /^[A-Za-z0-9_-]{43}$/.test(authReturn.exchange) &&
+				(authReturn.projectId === null || validAttemptId(authReturn.projectId))) {
 				try {
-					await this.completeLogin(authReturn.exchange);
+					await this.completeLogin(authReturn.exchange, authReturn.projectId);
 					if (destination) {
 						window.location.replace(destination.href);
 						return;
@@ -406,14 +452,14 @@
 		this.contentNode.appendChild(retry);
 	};
 
-	Checkout.prototype.completeLogin = async function (exchangeKey) {
+	Checkout.prototype.completeLogin = async function (exchangeKey, projectId) {
 		if (!sharedExchangePromise) {
 			sharedExchangePromise = (async function () {
 				var context = await this.request('/auth/context', { method: 'GET' });
 				this.csrfToken = context.data.csrf_token;
 				return this.request('/auth/exchange', {
 					method: 'POST',
-					body: JSON.stringify({ key: exchangeKey })
+					body: JSON.stringify({ key: exchangeKey, project_id: projectId || undefined })
 				});
 			}.bind(this)());
 		}
@@ -437,12 +483,12 @@
 		return result.exchange ? config.messages.loginExpired : config.messages.loginUnavailable;
 	};
 
-	Checkout.prototype.request = async function (path, options) {
+	Checkout.prototype.request = async function (path, options, timeoutMs) {
 		var controller = new AbortController();
 		this.requestControllers.add(controller);
 		var timeout = window.setTimeout(function () {
 			controller.abort();
-		}, 25000);
+		}, timeoutMs || 35000);
 		var requestOptions = Object.assign({
 			credentials: 'same-origin',
 			headers: { 'Accept': 'application/json' },
@@ -476,7 +522,9 @@
 			if (error.code && typeof error.code === 'string') {
 				throw error;
 			}
-			throw new Error(config.messages.genericError);
+			var interrupted = new Error(config.messages.genericError);
+			interrupted.interrupted = true;
+			throw interrupted;
 		} finally {
 			window.clearTimeout(timeout);
 			this.requestControllers.delete(controller);
@@ -703,6 +751,11 @@
 			return this.renderAccountDetails(endpoints[page] || page);
 		}
 
+		if (this.bootstrapData.website_pending) {
+			this.statusNode.textContent = config.messages.websitePending;
+			this.contentNode.appendChild(pageLink('memberships', config.messages.openMemberships));
+			return;
+		}
 		if (!plans.length || !accounts.length) {
 			this.contentNode.appendChild(pageLink('memberships', config.messages.openMemberships));
 			this.statusNode.textContent = !plans.length
@@ -748,7 +801,7 @@
 		authPanel.className = 'botsubscription-checkout__authentication';
 		var platform = this.bootstrapData.authentication.platform;
 		var name = this.bootstrapData.authentication.display_name;
-		if (typeof name === 'string' && name.trim()) {
+		if (typeof name === 'string' && name.trim() && name.trim().toLowerCase() !== 'unknown') {
 			var display = text('bdi', name, 'botsubscription-checkout__customer-name');
 			display.title = name;
 			authPanel.appendChild(display);
@@ -863,16 +916,9 @@
 		var payment = document.createElement('section');
 		payment.className = 'botsubscription-checkout__payment';
 		form.appendChild(payment);
-		var merchants = document.createElement('fieldset');
-		merchants.className = 'botsubscription-checkout__merchants';
-		merchants.appendChild(text('legend', config.messages.choosePayment));
-		var choices = document.createElement('div');
-		merchants.appendChild(choices);
-		payment.appendChild(merchants);
-		var selectedMerchant = function () {
-			var selected = choices.querySelector('input[name="merchant_account_id"]:checked');
-			return selected ? selected.value : '';
-		};
+		var merchants = merchantChoices('merchant_account_id');
+		payment.appendChild(merchants.field);
+		var selectedMerchant = merchants.selected;
 		var fields = document.createElement('div');
 		fields.className = 'botsubscription-checkout__fields';
 
@@ -928,24 +974,7 @@
 			if (displayedPlan !== plan) {
 				displayedPlan = plan;
 				var prior = selectedMerchant() || (initialPlan && selection.merchant_account_id);
-				var preferred = availableAccounts.find(function (item) { return item.id === prior; }) || availableAccounts[0];
-				choices.replaceChildren();
-				availableAccounts.forEach(function (item) {
-					var label = document.createElement('label');
-					var radio = document.createElement('input');
-					radio.type = 'radio';
-					radio.name = 'merchant_account_id';
-					radio.value = item.id;
-					radio.required = true;
-					radio.checked = item === preferred;
-					label.setAttribute('data-provider', item.provider);
-					var name = text('span', item.label || item.provider);
-					if (item.environment === 'sandbox' || (config.localApi && item.environment === 'production')) {
-						name.appendChild(text('small', item.environment === 'sandbox' ? config.messages.sandboxMethod : config.messages.liveMethod));
-					}
-					label.append(name, radio);
-					choices.appendChild(label);
-				});
+				merchants.update(availableAccounts, prior);
 			}
 			var merchantId = selectedMerchant();
 			var account = availableAccounts.find(function (item) { return item.id === merchantId; });
@@ -1581,6 +1610,10 @@
 	};
 
 	Checkout.prototype.renderBalanceFunding = function (parent, projectCurrency, accountControl, previousTopup, recover) {
+		if (this.bootstrapData.website_pending) {
+			parent.appendChild(text('p', config.messages.websitePending));
+			return;
+		}
 		var accounts = this.bootstrapData.merchant_accounts || [];
 		if (!accounts.length) { parent.appendChild(text('p', config.messages.noPaymentOptions)); return; }
 		var open = text('button', previousTopup ? config.messages.newTopup : config.messages.addFunds, 'botsubscription-checkout__button wp-element-button');
@@ -1606,11 +1639,11 @@
 			amount.maxLength = 25;
 			amount.pattern = '[0-9]+([.][0-9]{1,18})?';
 			form.appendChild(amountField);
-			var merchant = this.selectField('balance_merchant_account_id', config.messages.paymentMethod, accounts.map(merchantOption));
+			var merchant = merchantChoices('balance_merchant_account_id', accounts);
 			var currency = this.selectField('balance_pay_currency', config.messages.currency, []);
 			var unit = text('p', '', 'botsubscription-checkout__hint');
 			var network = this.selectField('balance_pay_network', config.messages.network, []);
-			form.appendChild(merchant.wrapper);
+			form.appendChild(merchant.field);
 			var method = this.selectField('balance_payment_method_id', config.messages.savedMethodChoice, [{ value: '', label: config.messages.hostedMethod }]);
 			method.select.required = false;
 			form.appendChild(method.wrapper);
@@ -1649,10 +1682,12 @@
 			var methodsBusy = false;
 			var methodsControl = this.readControl(loadMethods);
 			var replaceMethods = function () {
-				method.wrapper.hidden = !this.methodOptions(method.select, methods, merchant.select.value);
+				method.wrapper.hidden = !this.methodOptions(method.select, methods, merchant.selected());
 				method.select.value = '';
 			}.bind(this);
 			var requirementsControl = this.readControl(retry);
+			var loadingRequirements = false;
+			var queuedRequirements = false;
 			var updateFundingLabel = function () {
 				submit.textContent = consentField.hidden ? config.messages.fundSavedMethod
 					: (consent.checked ? config.messages.addFundsAndSave : config.messages.addFunds);
@@ -1660,34 +1695,41 @@
 			consent.addEventListener('change', updateFundingLabel);
 			var loadRequirements = async function () {
 				if (frozenBody || methodsBusy) { return; }
+				var version = ++revision;
+				queuedRequirements = false;
 				retry.hidden = true;
 				unit.hidden = true;
+				currency.wrapper.hidden = network.wrapper.hidden = true;
+				currency.select.disabled = network.select.disabled = true;
 				ready = false;
 				submit.disabled = true;
-				var saved = methods.find(function (item) { return item.id === method.select.value && item.usable && item.merchant_account_id === merchant.select.value; });
+				var saved = methods.find(function (item) { return item.id === method.select.value && item.usable && item.merchant_account_id === merchant.selected(); });
 				consentField.hidden = !!saved;
 				consent.disabled = !!saved;
 				updateFundingLabel();
 				if (saved) {
-					++revision;
-					currency.wrapper.hidden = network.wrapper.hidden = true;
-					currency.select.disabled = network.select.disabled = true;
 					status.textContent = config.messages.fundSavedWarning;
 					ready = true;
 					submit.disabled = false;
 					return;
 				}
-				if (method.select.value || !requirementsControl.begin()) { return; }
-				var version = ++revision;
-				ready = false;
-				submit.disabled = true;
-				currency.wrapper.hidden = network.wrapper.hidden = true;
-				currency.select.disabled = network.select.disabled = true;
-				var account = accounts.find(function (item) { return item.id === merchant.select.value; });
+				if (method.select.value) { return; }
+				status.textContent = config.messages.loadingRequirements;
+				if (loadingRequirements) {
+					queuedRequirements = true;
+					return;
+				}
+				if (!requirementsControl.begin()) {
+					retry.hidden = false;
+					status.textContent = config.messages.reqUnavailable;
+					return;
+				}
+				loadingRequirements = true;
+				var account = accounts.find(function (item) { return item.id === merchant.selected(); });
 				try {
 					if (!account) { throw new Error(config.messages.noPaymentOptions); }
 					var response = await this.request('/requirements', { method: 'POST', body: JSON.stringify({ merchant_account_id: account.id }) });
-					if (generation !== this.viewGeneration || version !== revision || merchant.select.value !== account.id || !document.documentElement.contains(form)) { return; }
+					if (generation !== this.viewGeneration || version !== revision || merchant.selected() !== account.id || !document.documentElement.contains(form)) { return; }
 					var data = response && response.data;
 					if (!validRequirements(data)) { throw new Error(config.messages.reqUnavailable); }
 					this.replaceOptions(currency.select, (data.settlement_currencies || []).map(function (value) { return { value: value, label: value }; }));
@@ -1702,20 +1744,25 @@
 					ready = true;
 					submit.disabled = methodsBusy;
 				} catch (error) {
-					if (generation !== this.viewGeneration || version !== revision || !document.documentElement.contains(form)) { return; }
-					retry.hidden = false;
+					if (generation !== this.viewGeneration || !document.documentElement.contains(form)) { return; }
 					requirementsControl.defer(error);
+					if (version !== revision) { return; }
+					retry.hidden = false;
 					status.textContent = failureText(error);
 				} finally {
-					if (generation === this.viewGeneration) { requirementsControl.end(); }
+					loadingRequirements = false;
+					if (generation === this.viewGeneration && document.documentElement.contains(form)) {
+						requirementsControl.end();
+						if (queuedRequirements && !methodsBusy) { loadRequirements(); }
+					}
 				}
 			}.bind(this);
-			merchant.select.addEventListener('change', function () { if (!frozenBody) { replaceMethods(); loadRequirements(); } });
+			merchant.field.addEventListener('change', function () { if (!frozenBody) { replaceMethods(); loadRequirements(); } });
 			method.select.addEventListener('change', loadRequirements);
 			var refreshFundingMethods = async function (initial) {
 				if (frozenBody || methodsBusy || !methodsControl.begin()) { return; }
 				methodsBusy = !initial;
-				if (methodsBusy) { submit.disabled = merchant.select.disabled = method.select.disabled = true; }
+				if (methodsBusy) { submit.disabled = merchant.field.disabled = method.select.disabled = true; }
 				try {
 					var list = await this.savedMethods();
 					if (generation !== this.viewGeneration || frozenBody || !document.documentElement.contains(form)) { return; }
@@ -1730,10 +1777,11 @@
 				} finally {
 					if (generation === this.viewGeneration && !frozenBody) {
 						var previous = method.select.value;
-						method.wrapper.hidden = !this.methodOptions(method.select, methods, merchant.select.value);
+						method.wrapper.hidden = !this.methodOptions(method.select, methods, merchant.selected());
 						methodsBusy = false;
-						merchant.select.disabled = method.select.disabled = false;
+						merchant.field.disabled = method.select.disabled = false;
 						methodsControl.end();
+						if (queuedRequirements && !loadingRequirements && document.documentElement.contains(form)) { loadRequirements(); }
 						if (previous && !method.select.value) {
 							ready = false;
 							retry.hidden = false;
@@ -1750,6 +1798,7 @@
 				if (generation !== this.viewGeneration || !document.documentElement.contains(form) || methodsBusy || !ready || this.state === machine.STATES.SUBMITTING || Date.now() < retryAt || !form.reportValidity()) { return; }
 				var candidate = frozenBody;
 				if (!frozenBody) {
+					if (!currencyReady(currency.select)) { return; }
 					if (!/^[0-9]+(?:\.[0-9]{1,18})?$/.test(amount.value) || !/[1-9]/.test(amount.value)) { status.textContent = config.messages.fundingInvalidAmount; return; }
 					var parts = amount.value.split('.');
 					var integer = parts[0].replace(/^0+/, '') || '0';
@@ -1757,11 +1806,11 @@
 					var idempotency;
 					try { idempotency = storageGet(TOPUP_IDEMPOTENCY_KEY) || uuid(); }
 					catch (error) { status.textContent = config.messages.secureRandomError; return; }
-					candidate = { amount: amount.value, merchant_account_id: merchant.select.value, save_payment_method: consent.checked === true, idempotency_key: idempotency };
+					candidate = { amount: amount.value, merchant_account_id: merchant.selected(), save_payment_method: consent.checked === true, idempotency_key: idempotency };
 					if (previousTopup) { candidate.replace_attempt_id = previousTopup; }
 					if (method.select.value) {
 						if (previousTopup) { return; }
-						if (!methods.some(function (item) { return item.id === method.select.value && item.usable && item.merchant_account_id === merchant.select.value; })) { status.textContent = config.messages.methodUnavailable; return; }
+						if (!methods.some(function (item) { return item.id === method.select.value && item.usable && item.merchant_account_id === merchant.selected(); })) { status.textContent = config.messages.methodUnavailable; return; }
 						candidate.payment_method_id = method.select.value;
 						candidate.save_payment_method = false;
 					}
@@ -1771,10 +1820,10 @@
 				if (!accountControl.begin()) { return; }
 				frozenBody = candidate;
 				storageSet(TOPUP_IDEMPOTENCY_KEY, frozenBody.idempotency_key);
-				[amount, merchant.select, method.select, loadMethods, currency.select, network.select, consent, retry, submit].forEach(function (input) { input.disabled = true; });
+				[amount, merchant.field, method.select, loadMethods, currency.select, network.select, consent, retry, submit].forEach(function (input) { input.disabled = true; });
 				this.setState(machine.STATES.SUBMITTING, config.messages.submitting);
 				try {
-					var response = await this.request('/balance/topup', { method: 'POST', body: JSON.stringify(frozenBody) });
+					var response = await this.sendPayment('/balance/topup', frozenBody, form);
 					if (generation !== this.viewGeneration || !document.documentElement.contains(form)) { return; }
 					var data = response && response.data;
 					if (!data || !validAttemptId(data.attempt_id) || !validAttemptView(data, data.attempt_id) || data.request_type !== 'balance') { throw new Error(config.messages.fundingUncertain); }
@@ -1786,7 +1835,7 @@
 					if (rejectedConfiguration(error) || error.code === 'botsubscription_checkout_invalid_topup_amount' || error.code === 'botsubscription_checkout_invalid_save_consent') {
 						if (rejectedConfiguration(error)) { storageRemove(TOPUP_IDEMPOTENCY_KEY); }
 						frozenBody = null;
-						[amount, merchant.select, method.select, loadMethods, retry, submit].forEach(function (input) { input.disabled = false; });
+						[amount, merchant.field, method.select, loadMethods, retry, submit].forEach(function (input) { input.disabled = false; });
 						consent.disabled = consentField.hidden;
 						currency.select.disabled = currency.wrapper.hidden && unit.hidden;
 						network.select.disabled = network.wrapper.hidden;
@@ -2052,13 +2101,13 @@
 		var list = document.createElement('ul');
 		panel.appendChild(list);
 		var eligible = accounts.filter(function (account) { return account.supports_setup === true; });
-		var merchant = this.selectField('setup_merchant', config.messages.paymentMethod, eligible.map(merchantOption));
+		var merchant = merchantChoices(this.root.id + '-setup', eligible);
 		var setup = text('button', config.messages.saveMethod, 'wp-element-button');
 		setup.type = 'button';
 		if (eligible.length) {
 			var group = document.createElement('div');
 			group.className = 'botsubscription-checkout__setup';
-			group.appendChild(eligible.length === 1 ? text('strong', merchantOption(eligible[0]).label) : merchant.wrapper);
+			group.appendChild(eligible.length === 1 ? text('strong', merchantOption(eligible[0]).label) : merchant.field);
 			group.appendChild(setup);
 			group.appendChild(text('p', config.messages.setupHint, 'botsubscription-checkout__hint'));
 			panel.appendChild(group);
@@ -2153,9 +2202,9 @@
 		refresh.addEventListener('click', function () { return run('list'); });
 		setup.addEventListener('click', function () {
 			if (setup.disabled || !eligible.length) { return; }
-			var merchantId = merchant.select.value;
+			var merchantId = merchant.selected();
 			return confirmMethod(panel, setup, config.messages.saveMethod, config.messages.saveMethodConsent, config.messages.confirmSetup, function () {
-				if (merchant.select.value === merchantId) { return run('setup', { merchant_account_id: merchantId }); }
+				if (merchant.selected() === merchantId) { return run('setup', { merchant_account_id: merchantId }); }
 			});
 		});
 		return run('list');
@@ -2193,6 +2242,109 @@
 			select.appendChild(option);
 		});
 		select.required = !allowEmpty || options.length > 0;
+		if (select.name === 'pay_currency' || select.name === 'balance_pay_currency') {
+			this.renderCurrencies(select, options, prior);
+		}
+	};
+
+	function currencyReady(select) {
+		if (!select || select.disabled || !select.picker || select.value) { return true; }
+		var filter = select.picker.querySelector('input');
+		if (filter) {
+			filter.setCustomValidity(config.messages.chooseCurrency);
+			filter.reportValidity();
+			filter.setCustomValidity('');
+			filter.focus();
+		}
+		return false;
+	}
+
+	Checkout.prototype.renderCurrencies = function (select, options, prior) {
+		var wrapper = select.parentNode;
+		if (!wrapper) { return; }
+		if (select.picker) { select.picker.remove(); }
+		select.picker = null;
+		wrapper.firstElementChild.htmlFor = select.id;
+		select.hidden = options.length > 1;
+		if (!select.hidden) { return; }
+
+		// The select remains the sole submitted value, including on frozen retries.
+		var picker = document.createElement('div');
+		select.picker = picker;
+		picker.className = 'botsubscription-checkout__currencies';
+		picker.setAttribute('role', 'group');
+		picker.setAttribute('aria-label', config.messages.currency);
+		var list = document.createElement('div');
+		list.setAttribute('role', 'radiogroup');
+		list.setAttribute('aria-label', config.messages.currency);
+		var selected = text('strong', '');
+		selected.setAttribute('role', 'status');
+		var choices = options.map(function (item) {
+			var button = text('button', item.label);
+			button.type = 'button';
+			button.setAttribute('role', 'radio');
+			button.addEventListener('keydown', function (event) {
+				var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+				if (!step || select.disabled) { return; }
+				event.preventDefault();
+				var visible = choices.filter(function (choice) { return !choice.hidden; });
+				var next = visible[(visible.indexOf(button) + step + visible.length) % visible.length];
+				next.focus();
+				next.click();
+			});
+			button.addEventListener('click', function () {
+				if (select.disabled || select.picker !== picker) { return; }
+				select.value = item.value;
+				if (filter) { filter.setCustomValidity(''); }
+				sync();
+				select.dispatchEvent(new Event('change', { bubbles: true }));
+			});
+			list.appendChild(button);
+			return button;
+		});
+		function sync() {
+			selected.textContent = select.value ? config.messages.selectedCurrency.replace('%s', select.value) : config.messages.chooseCurrency;
+			var first = choices.find(function (button) { return !button.hidden; });
+			choices.forEach(function (button, index) {
+				var checked = options[index].value === select.value;
+				button.setAttribute('aria-checked', checked ? 'true' : 'false');
+				button.tabIndex = checked || (!select.value && first === button) ? 0 : -1;
+			});
+		}
+		if (options.length > 8) {
+			select.required = false;
+			select.value = prior;
+			var filter = document.createElement('input');
+			filter.id = select.id + '-search';
+			wrapper.firstElementChild.htmlFor = filter.id;
+			filter.type = 'search';
+			filter.placeholder = config.messages.searchCurrency;
+			filter.setAttribute('aria-label', config.messages.searchCurrency);
+			filter.autocomplete = 'off';
+			filter.addEventListener('keydown', function (event) {
+				if (event.key === 'Enter') { event.preventDefault(); }
+			});
+			var empty = text('p', config.messages.noCurrencies);
+			empty.hidden = true;
+			empty.setAttribute('role', 'status');
+			filter.addEventListener('input', function () {
+				if (select.disabled) { return; }
+				filter.setCustomValidity('');
+				select.value = '';
+				var query = filter.value.trim().toUpperCase();
+				choices.forEach(function (button, index) { button.hidden = !options[index].value.includes(query); });
+				sync();
+				empty.hidden = choices.some(function (button) { return !button.hidden; });
+				list.scrollTop = 0;
+			});
+			picker.append(selected, filter, empty);
+		} else {
+			choices[0].id = select.id + '-first';
+			wrapper.firstElementChild.htmlFor = choices[0].id;
+		}
+		sync();
+		picker.appendChild(list);
+		wrapper.appendChild(picker);
 	};
 
 	Checkout.prototype.inputField = function (name, type, labelText, required) {
@@ -2212,12 +2364,68 @@
 		return wrapper;
 	};
 
+	Checkout.prototype.waitForLookup = function (delay) {
+		return new Promise(function (resolve) {
+			var timer = window.setTimeout(function () { finish(true); }, delay);
+			var finish = function (elapsed) {
+				window.clearTimeout(timer);
+				this.cancelLookup = null;
+				resolve(elapsed);
+			}.bind(this);
+			this.cancelLookup = function () { finish(false); };
+		}.bind(this));
+	};
+
+	Checkout.prototype.sendPayment = async function (path, input, form) {
+		var generation = this.viewGeneration;
+		var current = function () {
+			return generation === this.viewGeneration && form.isConnected !== false && document.documentElement.contains(this.root);
+		}.bind(this);
+		var options = { method: 'POST', body: JSON.stringify(input) };
+		var clock = window.performance;
+		var started = clock && clock.now();
+		try {
+			return await this.request(path, options);
+		} catch (original) {
+			var gateway = [408, 502, 503, 504, 520, 522, 524].indexOf(original.status) !== -1 &&
+				!String(original.code || '').startsWith('botsubscription_checkout_');
+			var unknown = original.interrupted || gateway || original.status === 408 || original.code === 'botsubscription_checkout_checkout_unavailable';
+			if (!current() || !unknown) { throw original; }
+			this.statusNode.textContent = config.messages.checkingPayment;
+			// Only read the frozen submission. The original PHP request may still be running.
+			var deadline = Date.now() + 100000;
+			var retry = original.retryAfter || 0;
+			for (var i = 0; i < 12 && current(); i++) {
+				var delay = Math.max(retry * 1000, i ? Math.min(10000, 1000 * Math.pow(2, i)) : 0);
+				if (Date.now() + delay >= deadline) { break; }
+				if (delay && !await this.waitForLookup(delay)) { break; }
+				if (!current() || Date.now() >= deadline) { break; }
+				retry = 0;
+				try {
+					var result = await this.request('/attempts/lookup', options, Math.min(8000, Math.max(1, deadline - Date.now())));
+					if (result && result.data && result.data.waiting === true) { continue; }
+					return result;
+				} catch (failure) {
+					if (machine.isAuthenticationRequired(failure.code)) { throw failure; }
+					if (failure.status >= 400 && failure.status < 500 && failure.status !== 429 && failure.status !== 408) { break; }
+					retry = failure.retryAfter || 0;
+				}
+			}
+			throw original;
+		} finally {
+			if (clock && clock.measure) {
+				try { clock.measure('BotSubscription checkout', { start: started }); } catch (ignored) {}
+			}
+		}
+	};
+
 	Checkout.prototype.submit = async function (event) {
 		event.preventDefault();
 		var form = event.currentTarget;
 		if (form.requirementsReady === false || form.recoveryOnly || form.cooldown || this.state === machine.STATES.SUBMITTING) {
 			return;
 		}
+		if (!form.pendingPayment && !currencyReady(form.querySelector('select[name="pay_currency"]'))) { return; }
 		if (!form.reportValidity()) {
 			return;
 		}
@@ -2255,10 +2463,7 @@
 			form.originalLabel = submit.textContent;
 		}
 		try {
-			var payload = await this.request('/attempts', {
-				method: 'POST',
-				body: JSON.stringify(body)
-			});
+			var payload = await this.sendPayment('/attempts', body, form);
 			if (generation !== this.viewGeneration || form.isConnected === false) { return; }
 			var data = payload && payload.data;
 			if (!data || !validAttemptId(data.attempt_id) || !validAttemptView(data, data.attempt_id) || data.request_type !== 'plan') {
@@ -2359,6 +2564,7 @@
 	};
 
 	Checkout.prototype.preparePaymentPanel = function () {
+		window.clearTimeout(this.expiryTimer);
 		if (this.paymentPanel && this.paymentPanel.isConnected !== false) {
 			this.paymentPanel.replaceChildren();
 			this.paymentPanel.setAttribute('data-payment-action', '');
@@ -2450,7 +2656,6 @@
 		if (this.attempt.poll_after === null) {
 			this.statusNode.textContent = config.messages.pollingPaused;
 			if (!confirming) {
-				this.renderResume();
 				this.renderCancel();
 			}
 			this.renderStatusRefresh();
@@ -2459,16 +2664,9 @@
 
 		this.schedulePoll(this.attempt.poll_after || 3);
 		if (!confirming) {
-			this.renderResume();
 			this.renderCancel();
 		}
 		this.renderStatusRefresh();
-	};
-
-	Checkout.prototype.renderResume = function () {
-		var attempt = this.attempt;
-		if (!attempt || !validAttemptId(attempt.attempt_id) || attempt.can_resume !== true || machine.isTerminal(machine.fromAttempt(attempt)) || !attempt.action || attempt.action.type !== 'none') { return; }
-		this.renderAttemptAction('resume', config.messages.resumePayment, config.messages.resumePaymentFailed);
 	};
 
 	Checkout.prototype.renderCancel = function () {
@@ -2518,29 +2716,62 @@
 
 	Checkout.prototype.renderStatusRefresh = function () {
 		if (!this.attempt || machine.isTerminal(machine.fromAttempt(this.attempt))) { return; }
-		var old = this.paymentContent().querySelector ? this.paymentContent().querySelector('[data-checkout-refresh]') : null;
-		if (old) { old.remove(); }
+		var content = this.paymentContent();
+		if (this.refreshButton && this.refreshButton.remove) { this.refreshButton.remove(); }
+		if (this.countdown && this.countdown.remove) { this.countdown.remove(); }
 		if (this.statusRefreshTimer) { window.clearTimeout(this.statusRefreshTimer); }
 		var button = text('button', config.messages.checkPaymentStatus, 'botsubscription-checkout__button botsubscription-checkout__button--secondary wp-element-button');
 		button.type = 'button';
 		button.setAttribute('data-checkout-refresh', 'true');
-		var delay = Math.max(0, this.nextRefreshAt - Date.now());
-		button.disabled = delay > 0 || this.refreshInFlight;
-		if (delay > 0) {
-			this.statusRefreshTimer = window.setTimeout(function () {
-				this.statusRefreshTimer = null;
-				button.disabled = this.refreshInFlight;
-			}.bind(this), delay);
-		}
+		this.refreshButton = button;
+		var countdown = text('span', '', 'botsubscription-checkout__countdown');
+		countdown.setAttribute('data-checkout-countdown', 'true');
+		this.countdown = countdown;
+		if (this.pollTimer) { content.appendChild(countdown); }
+		var tick = function () {
+			var wait = Math.ceil((this.nextRefreshAt - Date.now()) / 1000);
+			var remaining = Math.ceil((this.pollAt - Date.now()) / 1000);
+			button.disabled = wait > 0 || this.refreshInFlight;
+			var label = wait > 0 ? config.messages.checkAgain.replace('%s', wait) : config.messages.checkPaymentStatus;
+			if (label !== button.textContent) { button.textContent = label; }
+			if (this.pollTimer && remaining > 0) {
+				countdown.textContent = config.messages.nextAutomaticCheck.replace('%s', remaining);
+			}
+			if (wait > 0 || (this.pollTimer && remaining > 0)) { this.statusRefreshTimer = window.setTimeout(tick, 1000); }
+		}.bind(this);
+		tick();
 		button.addEventListener('click', function () {
-			if (button.disabled || this.refreshInFlight || this.attemptActionInFlight || Date.now() < this.nextRefreshAt) { return; }
-			button.disabled = true;
-			setBusy(button, true);
+			if (button !== this.refreshButton || button.disabled || this.refreshInFlight || this.attemptActionInFlight || Date.now() < this.nextRefreshAt) { return; }
 			this.pollStartedAt = 0;
-			this.refreshAttempt(this.attempt.attempt_id);
+			this.refreshAttempt(this.attempt.attempt_id, true);
 		}.bind(this));
-		this.paymentContent().appendChild(button);
+		content.appendChild(button);
 	};
+
+	function cryptoValue(parent, label, value, copyLabel, unit) {
+		var field = document.createElement('div');
+		field.className = 'botsubscription-checkout__transfer';
+		field.appendChild(text('span', label));
+		var code = text('code', value, 'botsubscription-checkout__address');
+		code.dir = 'ltr';
+		field.appendChild(code);
+		if (unit) { field.appendChild(text('strong', unit)); }
+		if (copyLabel && window.navigator && window.navigator.clipboard && window.navigator.clipboard.writeText) {
+			var copy = text('button', copyLabel);
+			copy.type = 'button';
+			copy.setAttribute('aria-live', 'polite');
+			copy.addEventListener('click', async function () {
+				try {
+					await window.navigator.clipboard.writeText(value);
+					copy.textContent = config.messages.referenceCopied;
+				} catch (error) {
+					copy.textContent = config.messages.copyValueManually;
+				}
+			});
+			field.appendChild(copy);
+		}
+		parent.appendChild(field);
+	}
 
 	Checkout.prototype.showRedirecting = function () {
 		var link = Array.from(this.paymentContent().children || []).find(function (child) {
@@ -2580,37 +2811,48 @@
 		if (action.type === 'crypto') {
 			var panel = document.createElement('div');
 			panel.className = 'botsubscription-checkout__action';
-			if (action.network) {
-				panel.appendChild(text('p', config.messages.network + ': ' + action.network, 'botsubscription-checkout__label'));
+			this.paymentContent().appendChild(panel);
+			var deadline = cryptoDeadline(action);
+			var expire = function () {
+				panel.replaceChildren(text('p', config.messages.paymentWindowClosed, 'botsubscription-checkout__expired'));
+				panel.setAttribute('role', 'status');
+			};
+			if (deadline && deadline <= Date.now()) { expire(); return; }
+			if (deadline && deadline - Date.now() < 2147483647) {
+				this.expiryTimer = window.setTimeout(expire, deadline - Date.now());
 			}
-			if (typeof action.expires_at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(action.expires_at) && Number.isFinite(Date.parse(action.expires_at))) {
-				var expiry = text('p', config.messages.paymentExpires + ' ', 'botsubscription-checkout__label');
-				var expiryTime = text('time', new Date(action.expires_at).toLocaleString());
-				expiryTime.dateTime = action.expires_at;
-				expiry.appendChild(expiryTime);
-				panel.appendChild(expiry);
-				panel.appendChild(text('p', config.messages.paymentExpiryNotice));
-			}
+			var details = document.createElement('div');
+			details.className = 'botsubscription-checkout__instructions';
 			if (action.crypto_amount) {
-				panel.appendChild(text('p', action.crypto_amount + ' ' + (action.currency || ''), 'botsubscription-checkout__amount'));
+				cryptoValue(details, config.messages.cryptoAmount, action.crypto_amount, config.messages.copyAmount, (action.currency || '').toUpperCase());
 			}
-			if (action.qr_code && httpsUrl(action.qr_code.image_url)) {
+			if (action.network) {
+				details.appendChild(text('p', config.messages.network + ': ' + action.network.toUpperCase(), 'botsubscription-checkout__network'));
+			}
+			var qrUrl = action.qr_code && httpsUrl(action.qr_code.image_url);
+			if (qrUrl) {
 				var image = document.createElement('img');
-				image.src = httpsUrl(action.qr_code.image_url);
+				image.src = qrUrl;
 				image.alt = config.messages.paymentQrAlt;
 				image.loading = 'lazy';
 				image.referrerPolicy = 'no-referrer';
 				panel.appendChild(image);
 			}
-			if (action.qr_code && action.qr_code.data && !action.qr_code.image_url) {
-				panel.appendChild(text('p', config.messages.paymentQrData, 'botsubscription-checkout__label'));
-				panel.appendChild(text('code', action.qr_code.data, 'botsubscription-checkout__address'));
+			if (!qrUrl && action.qr_code && action.qr_code.data && action.qr_code.data !== action.pay_address) {
+				cryptoValue(details, config.messages.paymentQrData, action.qr_code.data);
 			}
 			if (action.pay_address) {
-				panel.appendChild(text('p', config.messages.paymentAddress, 'botsubscription-checkout__label'));
-				panel.appendChild(text('code', action.pay_address, 'botsubscription-checkout__address'));
+				cryptoValue(details, config.messages.paymentAddress, action.pay_address, config.messages.copyAddress);
 			}
-			this.paymentContent().appendChild(panel);
+			if (deadline) {
+				var expiry = text('p', config.messages.paymentExpires + ' ', 'botsubscription-checkout__deadline');
+				var expiryTime = text('time', new Date(deadline).toLocaleString());
+				expiryTime.dateTime = new Date(deadline).toISOString();
+				expiry.appendChild(expiryTime);
+				details.appendChild(expiry);
+				details.appendChild(text('p', config.messages.paymentExpiryNotice, 'botsubscription-checkout__hint'));
+			}
+			panel.appendChild(details);
 		}
 	};
 
@@ -2671,10 +2913,15 @@
 			this.pollStartedAt = Date.now();
 		}
 		var timeout = this.bootstrapData.polling_timeout_seconds * 1000;
+		var deadline = cryptoDeadline(this.attempt.action);
+		if (deadline) {
+			timeout = Math.max(timeout, Math.min(3600000, deadline + 60000 - this.pollStartedAt));
+		}
 		if (Date.now() - this.pollStartedAt >= timeout) {
 			this.statusNode.textContent = config.messages.pollingPaused;
 			return;
 		}
+		this.pollAt = Date.now() + Math.max(1, seconds) * 1000;
 		this.pollTimer = window.setTimeout(function () {
 			if (!document.documentElement.contains(this.root)) {
 				this.stopPolling();
@@ -2684,25 +2931,50 @@
 		}.bind(this), Math.max(1, seconds) * 1000);
 	};
 
-	Checkout.prototype.refreshAttempt = async function (attemptId) {
+	Checkout.prototype.refreshAttempt = async function (attemptId, manual) {
 		if (!validAttemptId(attemptId) || this.refreshInFlight || this.attemptActionInFlight) {
 			return;
 		}
 		this.refreshInFlight = true;
 		var generation = this.viewGeneration;
 		if (this.pollTimer) { window.clearTimeout(this.pollTimer); this.pollTimer = null; }
+		window.clearTimeout(this.statusRefreshTimer);
+		if (this.countdown) { this.countdown.hidden = true; }
+		var button = this.refreshButton;
+		if (button) {
+			button.disabled = true;
+			button.textContent = config.messages.checkingStatus;
+			setBusy(button, true);
+		}
+		var options = { method: 'GET' };
+		if (manual) { options.headers = { Accept: 'application/json', 'X-BotSubscription-Refresh': '1' }; }
 
 		try {
-			var payload = await this.request('/attempts/' + encodeURIComponent(attemptId), { method: 'GET' });
+			var payload = await this.request('/attempts/' + encodeURIComponent(attemptId), options);
 			if (generation !== this.viewGeneration || !document.documentElement.contains(this.root)) { return; }
 			var data = payload && payload.data;
 			if (!validAttemptView(data, attemptId)) {
 				throw new Error(config.messages.statusRefreshDelayed);
 			}
-			this.nextRefreshAt = Date.now() + (data.poll_after || 5) * 1000;
+			if (manual) { this.nextRefreshAt = Date.now() + 5000; }
+			if (data.stale) { this.nextRefreshAt = Math.max(this.nextRefreshAt, Date.now() + (data.poll_after || 5) * 1000); }
 			this.refreshInFlight = false;
-			this.attempt = payload.data;
-			this.renderAttempt();
+			// Leave a buyer's QR code and text selection intact across unchanged reads.
+			var sameTransfer = this.attempt && this.attempt.attempt_id === attemptId && !paymentReturn
+				&& this.state === machine.STATES.ACTION_REQUIRED && data.status === 'action_required'
+				&& data.action && data.action.type === 'crypto' && data.poll_after !== null
+				&& JSON.stringify(data.action) === JSON.stringify(this.attempt.action);
+			this.attempt = data;
+			if (sameTransfer) {
+				this.statusNode.textContent = config.messages.action_required;
+				this.schedulePoll(data.poll_after);
+				this.renderStatusRefresh();
+			} else {
+				this.renderAttempt();
+			}
+			if (this.pollTimer && (manual || data.stale)) {
+				this.statusNode.textContent = data.stale ? config.messages.statusRefreshDelayed : config.messages.paymentStillPending;
+			}
 		} catch (error) {
 			if (generation !== this.viewGeneration || !document.documentElement.contains(this.root)) { return; }
 			if (machine.isAttemptNotFound(error.code)) {
@@ -2752,6 +3024,11 @@
 		}
 		if (resetStart !== false) {
 			this.viewGeneration++;
+			window.clearTimeout(this.expiryTimer);
+			this.refreshButton = null;
+			this.countdown = null;
+			this.nextRefreshAt = 0;
+			if (this.cancelLookup) { this.cancelLookup(); }
 			if (this.statusRefreshTimer) { window.clearTimeout(this.statusRefreshTimer); this.statusRefreshTimer = null; }
 			this.requestControllers.forEach(function (controller) { controller.abort(); });
 			this.requestControllers.clear();

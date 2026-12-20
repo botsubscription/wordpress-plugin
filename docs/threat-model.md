@@ -252,7 +252,7 @@ available without transmission.
 The production security case still requires the following:
 
 - Socket.IO live-update origin and cross-origin policy;
-- deployment provisioning for each WordPress OAuth return host;
+- continued ownership of the verified HTTPS return host;
 - production redirect registration and provider URL allowlists;
 - least-privilege storefront/settings scope;
 - exact response and event schemas;

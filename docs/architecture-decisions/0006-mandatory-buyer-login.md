@@ -55,8 +55,7 @@ encrypted tokens can be loaded by opaque session hash, renewed, revoked, and
 deleted promptly at expiry; options and transients do not provide an indexed
 expiry lifecycle suitable for bearer credentials.
 
-The backend allows OAuth redirect hosts only through deployment
-configuration; a per-project redirect-origin allowlist is not yet available.
-Login therefore works only on WordPress hosts that BotSubscription has
-authorized. The plugin fails visibly and safely when that prerequisite is
-absent.
+Public HTTPS sites can use the project redirect-origin verification flow.
+Owner approval and ongoing domain control establish trust. Check both
+readiness flags for the exact hostname. Separately provisioned sites and
+local test addresses retain their own return policies.

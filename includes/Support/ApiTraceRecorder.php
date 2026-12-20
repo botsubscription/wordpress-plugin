@@ -32,6 +32,9 @@ final class ApiTraceRecorder {
 		int $elapsed_ms,
 		string $transport_message = ''
 	): void {
+		if ( str_contains( $url, '/oauth/redirect-origin' ) ) {
+			return;
+		}
 		if ( 1 === preg_match( '~/(?:payment-methods|payment-history|documents|memberships|balance|aliases)(?:/|\?|$)|/projects/resolve-alias(?:\?|$)|/targets/[^/?]+/join(?:\?|$)|/plans/[^/?]+(?:\?|$)|/users/[^/?]+/entitlement(?:\?|$)|/users/invoicing(?:\?|$)|/coupons/validate(?:\?|$)~', $url ) ) {
 			// Account and coupon traces contain private customer data or discount codes.
 			return;

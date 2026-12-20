@@ -265,9 +265,10 @@ foreach ( array( 'history', 'documents', 'memberships', 'balance', 'transactions
 		$assert( 502 === $response->get_status(), 'malformed account responses fail closed instead of displaying fabricated data' );
 	}
 	foreach ( array( 'timeout', 'forbidden' ) as $account_mode ) {
-		$before   = $account_calls;
-		$response = $account_post( $account_section );
-		$assert( $response->get_status() >= 400 && $account_calls === $before + 1, 'failed account reads remain bounded and never claim an empty successful account' );
+		$before         = $account_calls;
+		$response       = $account_post( $account_section );
+		$expected_calls = 'timeout' === $account_mode ? \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS : 1;
+		$assert( $response->get_status() >= 400 && $account_calls === $before + $expected_calls, 'failed account reads remain bounded and never claim an empty successful account' );
 	}
 }
 $account_mode = 'milliseconds';

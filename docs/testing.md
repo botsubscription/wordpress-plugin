@@ -1,5 +1,25 @@
 # Testing
 
+Checkout recovery tests simulate a browser deadline and a late saved
+result. They check a single creation, unchanged lookup fields, ownership,
+CSRF, rate-limit backoff, teardown and timeout exhaustion. The WordPress
+suite also checks that lookup makes no upstream payment call and that
+Support shows the step durations without customer details.
+
+## Website verification
+
+The integration suite uses synthetic WordPress HTTP responses to check
+project binding, approval, explicit domain replacement confirmation,
+restricted-key replacement refusal, fresh operation keys after replacement
+conflicts, pending replacement polling while a healthy prior domain remains
+active, proof signing, unavailable reads, portal conflicts and the two
+readiness flags. For sandbox acceptance use a disposable project and a public
+HTTPS WordPress site. Check the owner notification, approval, proof retry,
+explicit replacement confirmation and activation. Verify that replacing an
+existing portal requires explicit confirmation with `settings:write` and that
+a second owner approval is never sent by automatic polling. Check the proof
+again after WordPress restarts. No purchase is required.
+
 ## Administration and plan availability
 
 Open the BotSubscription sidebar menu and check each submenu on desktop
@@ -121,8 +141,9 @@ Provider recovery coverage includes `razorpay-flow.php`, `resume-flow.php` and
 conflicts, owned existing-request actions, authoritative status reads,
 uncertain responses without automatic mutation retries, and atomic updates
 that retain completion when a stale response arrives. Browser tests cover
-provider-specific controls and crypto network/expiry display. Displayed expiry
-is informational, not proof that payment has failed or completed.
+provider-specific controls, currency filtering, the manual cooldown across
+automatic polls and removal of crypto instructions at the earlier address or
+QR deadline. Only an authoritative payment status determines the outcome.
 
 Run both the fast checks and disposable WordPress integration suite after the
 final change. The existence of these tests does not establish that a particular

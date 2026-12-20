@@ -55,7 +55,150 @@
 		});
 	}
 
+	function enableWebsite(form) {
+		var panel = form.closest('.bs-website');
+		var notice = form.querySelector('[role="status"]');
+		var reference = form.querySelector('[data-bs-reference]');
+		var replaceBox = form.querySelector('[data-bs-replace]');
+		var replaceCheckbox = form.querySelector('[name="confirm_replace"]');
+		var buttons = Array.from(form.querySelectorAll('button'));
+		var launch = panel.querySelector('[data-bs-launch]');
+		var checks = Array.from(panel.querySelectorAll('[data-check]'));
+		var timer;
+		var activeController = null;
+		var busy = false;
+		var generation = 0;
+		var remaining = 0;
+		var operation = '';
+		var replaceHost = '';
+		var initialMessage = notice.textContent;
+		checks.forEach(function (item) { item.dataset.unknown = item.textContent; });
+
+		function syncControls() {
+			var canReplace = !!(replaceHost && replaceCheckbox && replaceCheckbox.checked);
+			buttons.forEach(function (button) {
+				button.disabled = busy || (button.value === 'replace' && !canReplace);
+			});
+			if (replaceCheckbox) {
+				replaceCheckbox.disabled = busy;
+			}
+		}
+
+		function render(data) {
+			var replacing = data.next === 'replace' && typeof data.replace_host === 'string' && data.replace_host !== '';
+			var nextAction = data.next === 'replace' ? (replacing ? 'replace' : '') : data.next;
+			operation = data.operation || '';
+			replaceHost = replacing ? data.replace_host : '';
+			notice.textContent = data.message;
+			notice.className = 'bs-website-message' + (data.error ? ' is-error' : replacing ? ' is-warning' : data.login && data.payment ? ' is-ok' : '');
+			if (reference) {
+				var details = [];
+				if (typeof data.status === 'number' && data.status > 0) { details.push('HTTP ' + data.status); }
+				if (typeof data.code === 'string' && data.code !== '') { details.push(data.code); }
+				var hasReference = typeof data.reference === 'string' && data.reference !== '';
+				reference.hidden = !hasReference && details.length === 0;
+				reference.textContent = reference.hidden ? '' : (hasReference ? reference.dataset.label + ' ' + data.reference : '') + (details.length ? (hasReference ? ' (' : '') + details.join(', ') + (hasReference ? ')' : '') : '');
+			}
+			checks.forEach(function (item) {
+				var value = data[item.dataset.check];
+				item.className = typeof value !== 'boolean' ? 'is-plain' : value ? 'is-ok' : 'is-attention';
+				item.textContent = typeof value !== 'boolean' ? item.dataset.unknown : value ? item.dataset.ready : item.dataset.waiting;
+			});
+			if (replaceBox) {
+				replaceBox.hidden = !replacing;
+			}
+			if (replaceCheckbox) {
+				replaceCheckbox.checked = false;
+			}
+			buttons.forEach(function (button) {
+				button.hidden = button.value !== 'status' && button.value !== nextAction;
+			});
+			if (launch) { launch.hidden = data.login !== true || data.payment !== true; }
+			syncControls();
+		}
+
+		async function request(action) {
+			if (busy || !form.isConnected) { return; }
+			if (action === 'replace' && (!replaceHost || !replaceCheckbox || !replaceCheckbox.checked)) { return; }
+			clearTimeout(timer);
+			busy = true;
+			var current = generation;
+			var body = new FormData(form);
+			body.set('step', action);
+			body.set('operation', operation);
+			body.set('confirm_replace', action === 'replace' ? '1' : '');
+			body.set('replace_host', action === 'replace' ? replaceHost : '');
+			syncControls();
+			var controller = new AbortController();
+			activeController = controller;
+			var timeout = setTimeout(function () { controller.abort(); }, 50000);
+			try {
+				var response = await fetch(form.getAttribute('action'), {
+					method: 'POST', credentials: 'same-origin', redirect: 'error', body: body, signal: controller.signal
+				});
+				var payload = await response.json();
+				if (current !== generation || !form.isConnected) { return; }
+				if (!payload || !payload.data || typeof payload.data.message !== 'string') { throw new Error(); }
+				render(payload.data);
+				if (payload.data.poll && remaining-- > 0) {
+					timer = setTimeout(function () { request('status'); }, Math.max(10000, (payload.data.retry || 0) * 1000));
+				}
+			} catch (error) {
+				if (current === generation) { render({ error: true, message: form.dataset.failure }); }
+			} finally {
+				clearTimeout(timeout);
+				if (activeController === controller) {
+					activeController = null;
+					busy = false;
+					syncControls();
+				}
+			}
+		}
+		if (replaceCheckbox && typeof replaceCheckbox.addEventListener === 'function') {
+			replaceCheckbox.addEventListener('change', syncControls);
+		}
+		form.addEventListener('submit', function (event) {
+			event.preventDefault();
+			if (busy) { return; }
+			var action = event.submitter ? event.submitter.value : 'status';
+			if (action === 'replace' && (!replaceHost || !replaceCheckbox || !replaceCheckbox.checked)) { return; }
+			remaining = 30;
+			notice.textContent = form.dataset.checking;
+			request(action);
+		});
+		form.addEventListener('input', function (event) {
+			if (event && event.target && replaceCheckbox && event.target === replaceCheckbox) {
+				syncControls();
+				return;
+			}
+			generation++;
+			clearTimeout(timer);
+			if (activeController) {
+				activeController.abort();
+				activeController = null;
+			}
+			busy = false;
+			render({ message: initialMessage });
+		});
+		window.addEventListener('pagehide', function () {
+			generation++;
+			clearTimeout(timer);
+			if (activeController) {
+				activeController.abort();
+				activeController = null;
+			}
+			busy = false;
+			form.reset();
+			render({ message: initialMessage });
+		});
+		if (!form.querySelector('[name="key"]')) {
+			remaining = 30;
+			request('status');
+		}
+	}
+
 	function start() {
+		document.querySelectorAll('[data-bs-website]').forEach(enableWebsite);
 		document.querySelectorAll('.botsubscription-checkout-admin [data-bs-copy]').forEach(enableCopy);
 	}
 

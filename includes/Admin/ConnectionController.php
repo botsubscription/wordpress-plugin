@@ -307,6 +307,8 @@ final class ConnectionController {
 		$settings['last_health_check_environment']            = '';
 		$this->options->save( $settings );
 		$this->traces->clear();
+		\BotSubscription\Checkout\Support\CheckoutTiming::prune( true );
+		delete_transient( \BotSubscription\Checkout\Auth\WebsiteProof::CACHE );
 		$this->customer_sessions->delete_all();
 		wp_clear_scheduled_hook( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
 		delete_transient( 'botsubscription_checkout_storefront' );

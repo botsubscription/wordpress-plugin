@@ -49,6 +49,7 @@ final class AdminPage {
 		return array(
 			'overview'   => __( 'Overview', 'botsubscription-checkout' ),
 			'connection' => __( 'Connection', 'botsubscription-checkout' ),
+			'website'    => __( 'Website verification', 'botsubscription-checkout' ),
 			'checkout'   => __( 'Checkout', 'botsubscription-checkout' ),
 			'pages'      => __( 'Account pages', 'botsubscription-checkout' ),
 			'health'     => __( 'System health', 'botsubscription-checkout' ),
@@ -103,6 +104,15 @@ final class AdminPage {
 					}
 				);
 			}
+		}
+		global $submenu;
+		if ( current_user_can( $cap ) && isset( $submenu[ self::PAGE_SLUG ] ) && is_array( $submenu[ self::PAGE_SLUG ] ) ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- External submenu URLs must bypass plugin_basename() path normalization.
+			$submenu[ self::PAGE_SLUG ][] = array(
+				__( 'Dashboard ↗', 'botsubscription-checkout' ),
+				$cap,
+				ApiConfiguration::dashboard_url(),
+			);
 		}
 	}
 
@@ -194,23 +204,29 @@ final class AdminPage {
 		<div class="wrap botsubscription-checkout-admin">
 			<header class="bs-admin-bar">
 				<div class="bs-admin-brand">
-					<a class="bs-admin-logo" href="<?php echo esc_url( self::url( 'overview' ) ); ?>">
-						<svg xmlns="http://www.w3.org/2000/svg" viewBox="416 770 1718 260" role="img" aria-label="BotSubscription" focusable="false">
-							<defs>
-								<linearGradient id="bs-admin-logo-gradient" gradientUnits="userSpaceOnUse" x1="536" y1="1030" x2="536" y2="770">
-									<stop offset="0" stop-color="#067EF0"/>
-									<stop offset="1" stop-color="#6FDCE9"/>
-								</linearGradient>
-							</defs>
-							<path fill="url(#bs-admin-logo-gradient)" fill-rule="evenodd" d="<?php echo esc_attr( self::LOGO_MARK ); ?>"/>
-							<path fill="currentColor" fill-rule="evenodd" d="<?php echo esc_attr( self::LOGO_NAME ); ?>"/>
-						</svg>
-					</a>
+					<span class="bs-admin-lockup">
+						<a class="bs-admin-logo" href="<?php echo esc_url( self::url( 'overview' ) ); ?>">
+							<svg xmlns="http://www.w3.org/2000/svg" viewBox="416 770 1718 260" role="img" aria-label="BotSubscription" focusable="false">
+								<defs>
+									<linearGradient id="bs-admin-logo-gradient" gradientUnits="userSpaceOnUse" x1="536" y1="1030" x2="536" y2="770">
+										<stop offset="0" stop-color="#067EF0"/>
+										<stop offset="1" stop-color="#6FDCE9"/>
+									</linearGradient>
+								</defs>
+								<path fill="url(#bs-admin-logo-gradient)" fill-rule="evenodd" d="<?php echo esc_attr( self::LOGO_MARK ); ?>"/>
+								<path fill="currentColor" fill-rule="evenodd" d="<?php echo esc_attr( self::LOGO_NAME ); ?>"/>
+							</svg>
+						</a>
+						<span class="bs-admin-version"><span class="screen-reader-text"><?php esc_html_e( 'Plugin version', 'botsubscription-checkout' ); ?> </span><?php echo esc_html( 'v' . BOTSUBSCRIPTION_CHECKOUT_VERSION ); ?></span>
+					</span>
 					<span class="bs-admin-environment"><?php echo esc_html( $verified && $settings['last_health_check_environment'] ? $settings['last_health_check_environment'] : ApiConfiguration::environment() ); ?></span>
 				</div>
-				<?php if ( isset( $links['checkout'] ) ) : ?>
-					<a class="button bs-admin-view" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( $links['checkout'] ); ?>"><?php esc_html_e( 'View checkout', 'botsubscription-checkout' ); ?> <span class="dashicons dashicons-external" aria-hidden="true"></span></a>
-				<?php endif; ?>
+				<div class="bs-admin-bar-actions">
+					<a class="button" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( ApiConfiguration::dashboard_url() ); ?>"><?php esc_html_e( 'BotSubscription Dashboard', 'botsubscription-checkout' ); ?> <span class="dashicons dashicons-external" aria-hidden="true"></span></a>
+					<?php if ( isset( $links['checkout'] ) ) : ?>
+						<a class="button bs-admin-view" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( $links['checkout'] ); ?>"><?php esc_html_e( 'View checkout', 'botsubscription-checkout' ); ?> <span class="dashicons dashicons-external" aria-hidden="true"></span></a>
+					<?php endif; ?>
+				</div>
 			</header>
 			<h1 class="<?php echo 'overview' === $section ? 'screen-reader-text' : 'bs-admin-title'; ?>"><?php echo esc_html( $screens[ $section ] ); ?></h1>
 			<hr class="wp-header-end">
@@ -432,6 +448,10 @@ final class AdminPage {
 			$this->redirect( 'encryption_unavailable' );
 		}
 
+		$proof = get_option( \BotSubscription\Checkout\Auth\WebsiteProof::OPTION );
+		if ( is_array( $proof ) && ( $proof['project'] ?? null ) !== $project ) {
+			$this->redirect( 'website_project_mismatch', 'website' );
+		}
 		$api_key = $submitted_key;
 		$result  = $this->validator->validate( $project, $api_key );
 
@@ -536,6 +556,7 @@ final class AdminPage {
 	 */
 	private function render_status( string $status, array $settings ): void {
 		$messages = array(
+			'website_project_mismatch'                 => array( 'error', __( 'The saved website proof belongs to another project. Check your project ID or remove the local proof before switching projects.', 'botsubscription-checkout' ) ),
 			'saved'                                    => array( 'success', __( 'Settings saved.', 'botsubscription-checkout' ) ),
 			'connection_saved'                         => array( 'success', __( 'The connection was verified, the project credentials were saved and locked, and the webhook was registered automatically.', 'botsubscription-checkout' ) ),
 			'connection_saved_local'                   => array( 'success', __( 'Connection verified and credentials saved. Local checkout will check payment status by polling.', 'botsubscription-checkout' ) ),

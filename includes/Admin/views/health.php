@@ -88,7 +88,7 @@ $botsubscription_checkout_updates   = $webhook_registered
 	<h3><?php esc_html_e( 'Customer login readiness', 'botsubscription-checkout' ); ?></h3>
 	<p><?php echo esc_html( '' !== $login_status['message'] ? $login_status['message'] : __( 'Login return-host acceptance has not been verified. A successful API connection check does not prove that customers can log in.', 'botsubscription-checkout' ) ); ?></p>
 	<p><?php esc_html_e( 'Configured return URL:', 'botsubscription-checkout' ); ?> <code><?php echo esc_html( '' !== $login_readiness->return_url() ? $login_readiness->return_url() : __( 'No published checkout page selected', 'botsubscription-checkout' ) ); ?></code></p>
-	<p><?php esc_html_e( 'Select a published checkout page under Checkout. For public sites, use HTTPS and allow the login return host in BotSubscription.', 'botsubscription-checkout' ); ?></p>
+	<p><?php esc_html_e( 'Select a published HTTPS page under Checkout, then check login and payment returns.', 'botsubscription-checkout' ); ?> <a href="<?php echo esc_url( self::url( 'website' ) ); ?>"><?php esc_html_e( 'Website verification', 'botsubscription-checkout' ); ?></a></p>
 	<?php if ( 'LOGIN_INITIALIZATION_REJECTED' === $login_status['code'] ) : ?>
 		<p><?php esc_html_e( 'The backend rejected login initialization with HTTP 400. Inspect the redacted API activity using the support reference for the underlying reason; this status alone does not prove an HTTPS or allowlist failure. Login is paused for two minutes, then a visitor can reload and try again. A changed return URL or API origin is checked immediately.', 'botsubscription-checkout' ); ?></p>
 		<?php if ( '' !== $login_status['request_id'] ) : ?>

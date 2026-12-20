@@ -22,8 +22,23 @@ filled by inference.
   consistent.
 - External identifiers are strings. Monetary amounts are decimal strings, not
   JSON numbers.
-- The API origin is `https://api.botsubscription.com` and is defined in one
-  plugin configuration class.
+- The primary API origin is `https://api.botsubscription.com`, with
+  `https://api2.botsubscription.com` as an allowlisted failover origin defined
+  in one plugin configuration class. Safe reads (all `GET` routes, coupon
+  preview, and alias resolution) and replay-safe mutations backed by a stable
+  UUID `Idempotency-Key` (`POST /payment-requests`, `POST /balance/topup`,
+  `POST /payment-methods`, `DELETE /payment-methods/:id`,
+  `PATCH /users/invoicing`, `POST /oauth/redirect-origin/verify`,
+  `POST /reports`, `DELETE /integrations/webhooks/:id`, and
+  `POST /integrations/webhooks/:id/test`) rotate across both origins on
+  transport failures or transient gateway errors (`502`, `503`, `504`, `520`-`526`)
+  within a bounded attempt and wall-clock budget, reusing the exact same
+  `Idempotency-Key` and body and promoting the healthy origin temporarily.
+  Non-replayable operations (`POST /oauth/exchange`, `PUT /oauth/redirect-origin`,
+  `POST /integrations/webhooks`, and `DELETE /oauth/session`) never auto-retry
+  across origins; on a transport or gateway failure they rotate the preferred
+  origin for subsequent requests. Browser-facing URLs (such as the Paddle
+  checkout relay) stay on `https://api.botsubscription.com`.
 - An explicit local-development override may point at the same API over an
   HTTP or HTTPS loopback IP origin. Routes and credential domains do not change;
   see [ADR 0007](architecture-decisions/0007-local-api-override.md). This does not
@@ -84,7 +99,8 @@ Confirmed login flow:
 2. BotSubscription performs the provider callback and redirects to the
    requested URL with an exchange key or error in the URL fragment.
 3. The browser removes the fragment and sends the 43-character exchange key to
-   a same-origin WordPress REST operation.
+   a same-origin WordPress REST operation, including `project_id` only when
+   the callback supplies `projectId`.
 4. WordPress PHP sends the key once to the exchange endpoint with `Origin`
    exactly matching the redirect origin and the end-user User-Agent forwarded
    verbatim.
@@ -97,13 +113,14 @@ The canonical routes are:
 - `GET /v2/projects/:project_id/oauth/discord/init`
 - `GET /v2/projects/:project_id/oauth/telegram/init`
 - `POST /v2/oauth/exchange`
+- `POST /v2/projects/:project_id/oauth/exchange` for logins admitted by a verified project hostname
 - `GET /v2/projects/:project_id/oauth/session`
 - `DELETE /v2/projects/:project_id/oauth/session`
 
 Initialization is public and must omit `Authorization`; a valid customer token
 at initialization returns `409 CONFLICT`. The callback preserves the complete
 HTTPS redirect path and query and appends camel-case fragment fields:
-`exchange`, `error`, `message`, `federationHandle`, and `federationReason`.
+`exchange`, `projectId`, `error`, `message`, `federationHandle`, and `federationReason`.
 WordPress never displays the raw fragment message.
 
 Exchange keys expire after 60 seconds and are consumed atomically. A timeout
@@ -127,10 +144,62 @@ documented. Telegram Mini App authentication is a separate optional flow.
 
 The API rejects an unapproved third-party `Origin` with HTTP 403
 `CORS policy violation`. The project `custom_hostname` can add a CORS origin,
-but OAuth redirect hosts come from the deployment's configured redirect-host
-list and are not derived from project settings. There is no project-scoped
-registration operation, so BotSubscription must authorize each WordPress
-site's HTTPS return host.
+but setting it directly does not establish ownership for OAuth.
+
+### Redirect origin onboarding (v2)
+
+The callback determines the exchange route. A single `projectId` matching
+the configured project selects the project route. Reject invalid, repeated
+or mismatched identifiers before exchange. Without `projectId`, use the
+global route even when a local proof exists. Both routes receive only the
+JSON key field, original Origin and User-Agent without authorization.
+Never retry a key on a second route.
+
+Use the project key or a dedicated `oauth:redirect-origin` project key with
+`/v2/projects/{project_id}/oauth/redirect-origin`. GET reports the current
+`hostname`, `verified`, `verified_until`, `pending`, `login_ready`,
+`payment_returns_ready` and `reasons`. Both readiness flags must apply to the
+exact checkout hostname. Treat `UNAVAILABLE` as a failed read.
+
+PUT with a bare `hostname` requests owner approval through Telegram, Discord
+or email. Protect the one-time `secret` and retain `pending_id` and
+`well_known_path`. At HTTPS GET `/.well-known/botsubscription-redirect-proof`
+return JSON with `signature` equal to the hexadecimal HMAC-SHA256 of the nonce
+using the literal 43-character base64url secret without decoding it.
+The nonce is also 43 base64url characters. The timestamp query parameter
+only prevents cache hits. Keep the endpoint active for periodic checks.
+The response echoes the hostname and includes `owner_notified` and
+`expires_at`. An active proposal lasts 24 hours. The pending status includes
+`pending_id`, `hostname` (null for removal), `confirmed` and `expires_at`.
+Never send a new proposal while another is pending. A new PUT supersedes
+the previous approval and secret.
+
+Replacing a different existing `hostname` (verified or unverified) requires
+both a key with `settings:write` and `"replace_existing": true` in the PUT
+body after explicit administrator confirmation naming both hostnames. Without
+both, PUT returns HTTP `409 CONFLICT` with `error.reason` equal to
+`HOSTNAME_REPLACEMENT_REQUIRES_CONFIRMATION` and
+`error.details[0].current_hostname`; restricted `oauth:redirect-origin` keys
+receive the same `409` even with `replace_existing: true`. PUT honors
+`Idempotency-Key` in non-replaying mode (caller `4xx` responses are retained
+for one hour and body changes return `422`), so a confirmed replacement uses a
+fresh operation UUID instead of reusing a refused key. If the hostname is
+cleared mid-request, PUT returns `409 CONFLICT` with no reason and the plugin
+re-checks status rather than retrying in a loop.
+
+While a replacement proposal is pending, GET fields (`hostname`, `verified`,
+`login_ready`, `payment_returns_ready`, `reasons`, and `verified_until`)
+continue to describe the active hostname until activation; `reasons` may be
+empty when the active hostname is healthy, so readiness is gated on `hostname`
+matching this WordPress site. The owner approval message names both hostnames
+and the backend immediately attempts one proof check on approval. Conflicts can
+carry a machine-readable `error.reason` in addition to `error.error_code`.
+POST to the same API path with suffix `/verify` and the stored `pending_id`
+retries a confirmed proposal, including while the previous hostname remains
+active; a `404` response triggers a fresh GET in case activation already
+completed. Neither a proposal nor a successful retry establishes readiness
+without another GET. The setup scope grants no checkout, reconciliation,
+replacement, or removal privileges.
 
 The project-scoped session probe without Authorization is authoritative for
 `allowed_platforms` and returns exactly the project's Discord or Telegram
@@ -356,6 +425,12 @@ Terminal status reads remove stale payment URLs and QR artifacts. Sanitized
 backend-confirmed creation, recovery, and authentication fixtures are stored
 with the contract tests. The upstream retention period remains open; the local
 polling policy is bounded independently.
+
+The WordPress attempt status route reports the remaining delay as
+`poll_after` in seconds. A manual GET with `X-BotSubscription-Refresh: 1`
+can read a known upstream payment early, once per five seconds per browser
+session. The header stays local to WordPress. It cannot accelerate unresolved
+creation or override an upstream error delay.
 
 ## Live updates
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace BotSubscription\Checkout\Api;
 
+use BotSubscription\Checkout\Auth\WebsiteProof;
 use BotSubscription\Checkout\Config\ApiConfiguration;
 use BotSubscription\Checkout\Config\PluginConfiguration;
 use BotSubscription\Checkout\Security\SecretProtector;
@@ -18,7 +19,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Client {
-	private const CONNECT_TIMEOUT_SECONDS = 5;
+	public const PREFERRED_ORIGIN_TRANSIENT         = 'botsubscription_checkout_api_origin';
+	public const MAX_SAFE_ATTEMPTS                  = 4;
+	private const PREFERRED_ORIGIN_TTL_SECONDS      = 300;
+	private const CONNECT_TIMEOUT_SECONDS           = 4;
+	private const RETRYABLE_ATTEMPT_TIMEOUT_SECONDS = 8;
+	private const MUTATION_ATTEMPT_TIMEOUT_SECONDS  = 12;
+	private const RETRY_BUDGET_SECONDS              = 22;
+	private const MUTATION_RETRY_BUDGET_SECONDS     = 25;
+	private const ROUND_BACKOFF_MICROSECONDS        = 150000;
+	private const RETRYABLE_HTTP_STATUSES           = array( 502, 503, 504, 520, 521, 522, 523, 524, 525, 526 );
 
 	public function __construct(
 		private readonly OptionRepository $options,
@@ -97,13 +107,14 @@ final class Client {
 				'hostname' => $hostname,
 				'path'     => $path,
 			),
-			false
+			false,
+			retryable: true
 		);
 	}
 
 	/** @param array<string, string|null> $body Validated billing changes. */
 	public function update_billing_profile( string $user_token, array $body ): ApiResponse {
-		return $this->request( 'PATCH', $this->project_path( '/users/invoicing' ), $body, true, '', true, $user_token );
+		return $this->request( 'PATCH', $this->project_path( '/users/invoicing' ), $body, true, wp_generate_uuid4(), true, $user_token, retryable: true );
 	}
 
 	public function account_documents( string $user_token, int $offset ): ApiResponse {
@@ -134,11 +145,11 @@ final class Client {
 	 * @param array<string, string> $body Validated setup parameters.
 	 */
 	public function setup_payment_method( string $customer_token, array $body ): ApiResponse {
-		return $this->request( 'POST', $this->project_path( '/payment-methods' ), $body, true, wp_generate_uuid4(), false, $customer_token );
+		return $this->request( 'POST', $this->project_path( '/payment-methods' ), $body, true, wp_generate_uuid4(), false, $customer_token, retryable: true );
 	}
 
 	public function delete_payment_method( string $customer_token, string $method_id ): ApiResponse {
-		return $this->request( 'DELETE', $this->project_path( '/payment-methods/' . rawurlencode( $method_id ) ), null, true, '', true, $customer_token );
+		return $this->request( 'DELETE', $this->project_path( '/payment-methods/' . rawurlencode( $method_id ) ), null, true, wp_generate_uuid4(), true, $customer_token, retryable: true );
 	}
 
 	public function merchant_requirements( string $merchant_id ): ApiResponse {
@@ -172,7 +183,8 @@ final class Client {
 			true,
 			$idempotency_key,
 			false,
-			$customer_token
+			$customer_token,
+			retryable: true
 		);
 	}
 
@@ -180,7 +192,7 @@ final class Client {
 	 * @param array<string, mixed> $body Validated balance funding request.
 	 */
 	public function create_balance_topup( array $body, string $idempotency_key, string $user_token ): ApiResponse {
-		return $this->request( 'POST', $this->project_path( '/balance/topup' ), $body, true, $idempotency_key, false, $user_token );
+		return $this->request( 'POST', $this->project_path( '/balance/topup' ), $body, true, $idempotency_key, false, $user_token, retryable: true );
 	}
 
 	public function payment_request( string $payment_request_id, ?string $customer_token = null ): ApiResponse {
@@ -193,10 +205,6 @@ final class Client {
 			false,
 			$customer_token
 		);
-	}
-
-	public function resume_payment_request( string $payment_request_id, string $customer_token ): ApiResponse {
-		return $this->request( 'POST', $this->project_path( '/payment-requests/' . rawurlencode( $payment_request_id ) . '/resume' ), null, true, '', false, $customer_token );
 	}
 
 	public function cancel_payment_request( string $payment_request_id, string $customer_token ): ApiResponse {
@@ -222,6 +230,23 @@ final class Client {
 
 			throw $exception;
 		}
+	}
+
+	public function redirect_origin( string $project, ?string $key ): ApiResponse {
+		return $this->request( 'GET', $this->project_path_for( $project, '/oauth/redirect-origin' ), null, true, '', false, $key );
+	}
+
+	public function propose_origin( string $project, ?string $key, string $host, string $operation, bool $replace_existing = false ): ApiResponse {
+		$body = array( 'hostname' => $host );
+		if ( $replace_existing ) {
+			$body['replace_existing'] = true;
+		}
+
+		return $this->request( 'PUT', $this->project_path_for( $project, '/oauth/redirect-origin' ), $body, true, $operation, false, $key );
+	}
+
+	public function verify_origin( string $project, ?string $key, string $pending, string $operation ): ApiResponse {
+		return $this->request( 'POST', $this->project_path_for( $project, '/oauth/redirect-origin/verify' ), array( 'pending_id' => $pending ), true, $operation, false, $key, timeout_seconds: 25, retryable: true );
 	}
 
 	public function public_customer_session(): ApiResponse {
@@ -253,10 +278,10 @@ final class Client {
 		return $this->request( 'GET', $path, null, false );
 	}
 
-	public function exchange_customer_token( string $exchange_key, string $origin, string $user_agent ): ApiResponse {
+	public function exchange_customer_token( string $exchange_key, string $origin, string $user_agent, bool $scoped ): ApiResponse {
 		return $this->request(
 			'POST',
-			'/v2/oauth/exchange',
+			$scoped ? $this->project_path( '/oauth/exchange' ) : '/v2/oauth/exchange',
 			array( 'key' => $exchange_key ),
 			false,
 			'',
@@ -275,7 +300,7 @@ final class Client {
 	 * @param array<string, mixed> $body Coupon validation body.
 	 */
 	public function validate_coupon( array $body, string $user_token ): ApiResponse {
-		return $this->request( 'POST', $this->project_path( '/coupons/validate' ), $body, true, '', false, $user_token );
+		return $this->request( 'POST', $this->project_path( '/coupons/validate' ), $body, true, '', false, $user_token, retryable: true );
 	}
 
 	public function create_webhook( string $url ): ApiResponse {
@@ -283,7 +308,8 @@ final class Client {
 			'POST',
 			$this->project_path( '/integrations/webhooks' ),
 			array( 'url' => $url ),
-			true
+			true,
+			wp_generate_uuid4()
 		);
 	}
 
@@ -297,8 +323,9 @@ final class Client {
 			$this->project_path( '/integrations/webhooks/' . rawurlencode( $webhook_id ) ),
 			null,
 			true,
-			'',
-			true
+			wp_generate_uuid4(),
+			true,
+			retryable: true
 		);
 	}
 
@@ -307,7 +334,9 @@ final class Client {
 			'POST',
 			$this->project_path( '/integrations/webhooks/' . rawurlencode( $webhook_id ) . '/test' ),
 			array( 'event' => 'webhook.test' ),
-			true
+			true,
+			wp_generate_uuid4(),
+			retryable: true
 		);
 	}
 
@@ -315,7 +344,7 @@ final class Client {
 	 * @param array<string, mixed> $body Redacted administrator support report.
 	 */
 	public function create_report( array $body ): ApiResponse {
-		return $this->request( 'POST', $this->project_path( '/reports' ), $body, true );
+		return $this->request( 'POST', $this->project_path( '/reports' ), $body, true, wp_generate_uuid4(), retryable: true );
 	}
 
 	/**
@@ -332,32 +361,36 @@ final class Client {
 		array $header_overrides = array(),
 		?array $diagnostic_body_override = null,
 		?int $timeout_seconds = null,
-		bool $reconciliation_probe = false
+		bool $reconciliation_probe = false,
+		?bool $retryable = null
 	): ApiResponse {
-		$url            = ApiConfiguration::url( $path );
+		$origins        = ApiConfiguration::origins();
+		$origin_count   = count( $origins );
 		$local_override = ApiConfiguration::has_local_override();
-		$request_id     = wp_generate_uuid4();
-		$headers        = array(
+		$is_mutation    = '' !== $idempotency_key && 'GET' !== strtoupper( $method );
+		$retry_budget   = $is_mutation ? self::MUTATION_RETRY_BUDGET_SECONDS : self::RETRY_BUDGET_SECONDS;
+		$safe_to_retry  = $retryable ?? ( 'GET' === strtoupper( $method ) );
+		$start_index    = $origin_count > 1 ? $this->preferred_origin_index( $origin_count ) : 0;
+		$max_attempts   = ( $safe_to_retry && $origin_count > 1 ) ? self::MAX_SAFE_ATTEMPTS : 1;
+		$base_headers   = array(
 			'Accept'          => 'application/json',
 			'Accept-Language' => $this->language(),
 			'User-Agent'      => $this->user_agent(),
-			'X-Request-ID'    => $request_id,
 		);
 
 		foreach ( array( 'Origin', 'User-Agent' ) as $header_name ) {
 			if ( isset( $header_overrides[ $header_name ] ) && is_string( $header_overrides[ $header_name ] ) ) {
-				$headers[ $header_name ] = $header_overrides[ $header_name ];
+				$base_headers[ $header_name ] = $header_overrides[ $header_name ];
 			}
 		}
 
+		$bearer = '';
 		if ( $authenticated ) {
 			$bearer = $bearer_override ?? $this->options->api_key( $this->protector );
 
 			if ( '' === $bearer ) {
 				throw new ApiException( 'The BotSubscription credential is not configured.', 'CREDENTIAL_NOT_CONFIGURED' );
 			}
-
-			$headers['Authorization'] = 'Bearer ' . $bearer;
 		}
 
 		if ( '' !== $idempotency_key ) {
@@ -365,148 +398,294 @@ final class Client {
 				throw new ApiException( 'The idempotency key is malformed.', 'INVALID_IDEMPOTENCY_KEY' );
 			}
 
-			$headers['Idempotency-Key'] = $idempotency_key;
+			$base_headers['Idempotency-Key'] = $idempotency_key;
 		}
 
-		$args = array(
-			'method'              => $method,
-			'headers'             => $headers,
-			'timeout'             => null === $timeout_seconds
-				? PluginConfiguration::API_TIMEOUT_SECONDS
-				: max( 1, min( 30, $timeout_seconds ) ),
-			'redirection'         => 0,
-			'reject_unsafe_urls'  => ! $local_override,
-			'sslverify'           => true,
-			'limit_response_size' => PluginConfiguration::MAX_RESPONSE_BYTES + 1,
-		);
-
+		$encoded_body = null;
 		if ( null !== $body ) {
-			$args['headers']['Content-Type'] = 'application/json';
-			$args['body']                    = wp_json_encode( $body, JSON_UNESCAPED_SLASHES );
+			$base_headers['Content-Type'] = 'application/json';
+			$encoded_body                 = wp_json_encode( $body, JSON_UNESCAPED_SLASHES );
 
-			if ( ! is_string( $args['body'] ) ) {
+			if ( ! is_string( $encoded_body ) ) {
 				throw new ApiException( 'The request could not be encoded.', 'REQUEST_ENCODING_FAILED' );
 			}
 		}
 
-		$diagnostic_headers = $headers;
-		$diagnostic_body    = null === $diagnostic_body_override ? $body : $diagnostic_body_override;
-
-		if ( isset( $diagnostic_headers['Authorization'] ) ) {
-			$diagnostic_headers['Authorization'] = '[redacted]';
-		}
-
-		$request_started = microtime( true );
-
-		add_action( 'http_api_curl', array( $this, 'configure_curl' ), 10, 3 );
+		$diagnostic_body = null === $diagnostic_body_override ? $body : $diagnostic_body_override;
+		$overall_started = microtime( true );
+		$last_exception  = null;
 
 		try {
-			$response = $local_override ? wp_remote_request( $url, $args ) : wp_safe_remote_request( $url, $args );
+			for ( $attempt = 0; $attempt < $max_attempts; ++$attempt ) {
+				$origin_index            = ( $start_index + $attempt ) % $origin_count;
+				$url                     = ApiConfiguration::url_for_origin( $origins[ $origin_index ], $path );
+				$request_id              = wp_generate_uuid4();
+				$headers                 = $base_headers;
+				$headers['X-Request-ID'] = $request_id;
+				if ( $authenticated ) {
+					$headers['Authorization'] = 'Bearer ' . $bearer;
+				}
+
+				$attempt_timeout = $this->attempt_timeout( $timeout_seconds, $max_attempts, $attempt, $overall_started, $is_mutation, $retry_budget );
+				if ( null === $attempt_timeout && null !== $last_exception ) {
+					if ( $origin_count > 1 ) {
+						$this->remember_preferred_origin( ( $start_index + 1 ) % $origin_count );
+					}
+					throw $last_exception;
+				}
+
+				$args = array(
+					'method'              => $method,
+					'headers'             => $headers,
+					'timeout'             => $attempt_timeout ?? PluginConfiguration::API_TIMEOUT_SECONDS,
+					'redirection'         => 0,
+					'reject_unsafe_urls'  => ! $local_override,
+					'sslverify'           => true,
+					'limit_response_size' => PluginConfiguration::MAX_RESPONSE_BYTES + 1,
+				);
+
+				if ( null !== $encoded_body ) {
+					$args['body'] = $encoded_body;
+				}
+
+				$diagnostic_headers = $headers;
+				if ( isset( $diagnostic_headers['Authorization'] ) ) {
+					$diagnostic_headers['Authorization'] = '[redacted]';
+				}
+
+				$request_started = microtime( true );
+				add_action( 'http_api_curl', array( $this, 'configure_curl' ), 10, 3 );
+
+				try {
+					$response = $local_override ? wp_remote_request( $url, $args ) : wp_safe_remote_request( $url, $args );
+				} finally {
+					remove_action( 'http_api_curl', array( $this, 'configure_curl' ), 10 );
+					unset( $headers['Authorization'], $args['headers']['Authorization'] );
+				}
+
+				if ( $response instanceof WP_Error ) {
+					$diagnostic_code = $this->transport_diagnostic_code( $response );
+					$this->traces->record(
+						$method,
+						$url,
+						$request_id,
+						$diagnostic_headers,
+						$diagnostic_body,
+						0,
+						'',
+						array(),
+						$diagnostic_code,
+						$this->elapsed_ms( $request_started ),
+						$response->get_error_message()
+					);
+					$this->logger->debug(
+						'api_transport_error',
+						array(
+							'method'          => $method,
+							'path'            => $this->diagnostic_path( $path ),
+							'request_id'      => $request_id,
+							'error_code'      => sanitize_key( $response->get_error_code() ),
+							'diagnostic_code' => $diagnostic_code,
+						)
+					);
+
+					$last_exception = new ApiException( 'BotSubscription could not be reached.', 'UPSTREAM_UNAVAILABLE', 0, $request_id, null, $diagnostic_code );
+					if ( $this->should_continue_failover( $attempt, $max_attempts, $origin_count, $overall_started, $retry_budget ) ) {
+						continue;
+					}
+					if ( $origin_count > 1 ) {
+						$this->remember_preferred_origin( ( $origin_index + 1 ) % $origin_count );
+					}
+					throw $last_exception;
+				}
+
+				$status           = wp_remote_retrieve_response_code( $response );
+				$response_body    = wp_remote_retrieve_body( $response );
+				$response_headers = array(
+					'content-type' => wp_remote_retrieve_header( $response, 'content-type' ),
+					'retry-after'  => wp_remote_retrieve_header( $response, 'retry-after' ),
+				);
+				$elapsed_ms       = $this->elapsed_ms( $request_started );
+
+				if ( in_array( $status, self::RETRYABLE_HTTP_STATUSES, true ) ) {
+					$decoded_retry       = json_decode( $response_body, true, 64 );
+					$retry_payload       = is_array( $decoded_retry ) ? $decoded_retry : array();
+					$upstream_request_id = $this->request_id( $retry_payload, $request_id );
+					$result_code         = $this->error_code( $retry_payload );
+					$this->traces->record( $method, $url, $upstream_request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, $result_code, $elapsed_ms );
+					$this->logger->debug(
+						'api_response',
+						array(
+							'method'     => $method,
+							'path'       => $this->diagnostic_path( $path ),
+							'status'     => $status,
+							'request_id' => $upstream_request_id,
+						)
+					);
+
+					$last_exception = new ApiException(
+						$this->safe_error_message( $status ),
+						$result_code,
+						$status,
+						$upstream_request_id,
+						$this->retry_after( $response, $retry_payload )
+					);
+					if ( $this->should_continue_failover( $attempt, $max_attempts, $origin_count, $overall_started, $retry_budget ) ) {
+						continue;
+					}
+					if ( $origin_count > 1 ) {
+						$this->remember_preferred_origin( ( $origin_index + 1 ) % $origin_count );
+					}
+					throw $last_exception;
+				}
+
+				if ( $origin_count > 1 && $origin_index !== $start_index ) {
+					$this->remember_preferred_origin( $origin_index );
+				}
+
+				if ( strlen( $response_body ) > PluginConfiguration::MAX_RESPONSE_BYTES ) {
+					$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, 'RESPONSE_TOO_LARGE', $elapsed_ms );
+					throw new ApiException( 'BotSubscription returned an oversized response.', 'RESPONSE_TOO_LARGE', $status, $request_id );
+				}
+
+				if ( '' === $response_body && $allow_empty_response && $status >= 200 && $status < 300 ) {
+					$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, '', $response_headers, 'OK', $elapsed_ms );
+					return new ApiResponse( $status, $request_id, array() );
+				}
+
+				try {
+					$decoded = json_decode( $response_body, true, 64, JSON_THROW_ON_ERROR );
+				} catch ( JsonException ) {
+					$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, 'MALFORMED_RESPONSE', $elapsed_ms );
+					throw new ApiException( 'BotSubscription returned malformed JSON.', 'MALFORMED_RESPONSE', $status, $request_id );
+				}
+
+				if ( ! is_array( $decoded ) ) {
+					$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, 'INVALID_RESPONSE_SHAPE', $elapsed_ms );
+					throw new ApiException( 'BotSubscription returned an unexpected response.', 'INVALID_RESPONSE_SHAPE', $status, $request_id );
+				}
+
+				$upstream_request_id = $this->request_id( $decoded, $request_id );
+				$upstream_failed     = $status < 200 || $status >= 300 || ( isset( $decoded['ok'] ) && false === $decoded['ok'] );
+				$inconsistent        = isset( $decoded['code'] ) && is_numeric( $decoded['code'] ) && (int) $decoded['code'] !== $status;
+				$result_code         = $upstream_failed ? $this->error_code( $decoded ) : ( $inconsistent ? 'INCONSISTENT_RESPONSE' : 'OK' );
+				$trace_code          = $reconciliation_probe && 404 === $status ? 'PROBE_NOT_FOUND' : $result_code;
+				$this->traces->record( $method, $url, $upstream_request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, $trace_code, $elapsed_ms );
+
+				$this->logger->debug(
+					'api_response',
+					array(
+						'method'     => $method,
+						'path'       => $this->diagnostic_path( $path ),
+						'status'     => $status,
+						'request_id' => $upstream_request_id,
+					)
+				);
+
+				if ( $upstream_failed ) {
+					// Only these gateway startup failures are known to precede payment creation.
+					if ( 400 === $status && 'BAD_REQUEST' === $result_code && 'POST' === $method
+						&& ( str_ends_with( $path, '/payment-requests' ) || str_ends_with( $path, '/balance/topup' ) )
+						&& in_array( $decoded['error']['message'] ?? null, array( 'Paystack secret key not found', 'fastspring_username is required' ), true ) ) {
+						$result_code = 'PAYMENT_GATEWAY_UNAVAILABLE';
+					}
+
+					$reason           = $decoded['error']['reason'] ?? null;
+					$current_hostname = '';
+					if ( ! str_contains( $path, '/oauth/redirect-origin' ) || ! is_string( $reason ) || ! preg_match( '/^[a-z0-9_]{1,64}$/iD', $reason ) ) {
+						$reason = '';
+					} else {
+						$reason = strtoupper( $reason );
+						if ( 409 === $status && 'HOSTNAME_REPLACEMENT_REQUIRES_CONFIRMATION' === $reason ) {
+							$candidate = $decoded['error']['details'][0]['current_hostname'] ?? null;
+							if ( is_string( $candidate ) ) {
+								$validated = WebsiteProof::hostname( 'https://' . $candidate );
+								if ( '' !== $validated && strtolower( $candidate ) === $validated ) {
+									$current_hostname = $validated;
+								}
+							}
+						}
+					}
+					throw new ApiException(
+						$this->safe_error_message( $status ),
+						$result_code,
+						$status,
+						$upstream_request_id,
+						$this->retry_after( $response, $decoded ),
+						$reason,
+						$current_hostname
+					);
+				}
+
+				if ( $inconsistent ) {
+					throw new ApiException( 'BotSubscription returned inconsistent response metadata.', 'INCONSISTENT_RESPONSE', $status, $upstream_request_id );
+				}
+
+				return new ApiResponse( $status, $upstream_request_id, $decoded );
+			}
 		} finally {
-			remove_action( 'http_api_curl', array( $this, 'configure_curl' ), 10 );
-			unset( $headers['Authorization'], $args['headers']['Authorization'] );
-			unset( $bearer );
+			$bearer          = '';
 			$bearer_override = null;
 		}
 
-		if ( $response instanceof WP_Error ) {
-			$diagnostic_code = $this->transport_diagnostic_code( $response );
-			$this->traces->record(
-				$method,
-				$url,
-				$request_id,
-				$diagnostic_headers,
-				$diagnostic_body,
-				0,
-				'',
-				array(),
-				$diagnostic_code,
-				$this->elapsed_ms( $request_started ),
-				$response->get_error_message()
-			);
-			$this->logger->debug(
-				'api_transport_error',
-				array(
-					'method'          => $method,
-					'path'            => $this->diagnostic_path( $path ),
-					'request_id'      => $request_id,
-					'error_code'      => sanitize_key( $response->get_error_code() ),
-					'diagnostic_code' => $diagnostic_code,
-				)
-			);
+		throw $last_exception ?? new ApiException( 'BotSubscription could not be reached.', 'UPSTREAM_UNAVAILABLE' );
+	}
 
-			throw new ApiException( 'BotSubscription could not be reached.', 'UPSTREAM_UNAVAILABLE', 0, $request_id, null, $diagnostic_code );
-		}
-
-		$status           = wp_remote_retrieve_response_code( $response );
-		$response_body    = wp_remote_retrieve_body( $response );
-		$response_headers = array(
-			'content-type' => wp_remote_retrieve_header( $response, 'content-type' ),
-			'retry-after'  => wp_remote_retrieve_header( $response, 'retry-after' ),
-		);
-		$elapsed_ms       = $this->elapsed_ms( $request_started );
-
-		if ( strlen( $response_body ) > PluginConfiguration::MAX_RESPONSE_BYTES ) {
-			$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, 'RESPONSE_TOO_LARGE', $elapsed_ms );
-			throw new ApiException( 'BotSubscription returned an oversized response.', 'RESPONSE_TOO_LARGE', $status, $request_id );
-		}
-
-		if ( '' === $response_body && $allow_empty_response && $status >= 200 && $status < 300 ) {
-			$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, '', $response_headers, 'OK', $elapsed_ms );
-			return new ApiResponse( $status, $request_id, array() );
-		}
-
-		try {
-			$decoded = json_decode( $response_body, true, 64, JSON_THROW_ON_ERROR );
-		} catch ( JsonException ) {
-			$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, 'MALFORMED_RESPONSE', $elapsed_ms );
-			throw new ApiException( 'BotSubscription returned malformed JSON.', 'MALFORMED_RESPONSE', $status, $request_id );
-		}
-
-		if ( ! is_array( $decoded ) ) {
-			$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, 'INVALID_RESPONSE_SHAPE', $elapsed_ms );
-			throw new ApiException( 'BotSubscription returned an unexpected response.', 'INVALID_RESPONSE_SHAPE', $status, $request_id );
-		}
-
-		$upstream_request_id = $this->request_id( $decoded, $request_id );
-		$upstream_failed     = $status < 200 || $status >= 300 || ( isset( $decoded['ok'] ) && false === $decoded['ok'] );
-		$inconsistent        = isset( $decoded['code'] ) && is_numeric( $decoded['code'] ) && (int) $decoded['code'] !== $status;
-		$result_code         = $upstream_failed ? $this->error_code( $decoded ) : ( $inconsistent ? 'INCONSISTENT_RESPONSE' : 'OK' );
-		$trace_code          = $reconciliation_probe && 404 === $status ? 'PROBE_NOT_FOUND' : $result_code;
-		$this->traces->record( $method, $url, $upstream_request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, $trace_code, $elapsed_ms );
-
-		$this->logger->debug(
-			'api_response',
-			array(
-				'method'     => $method,
-				'path'       => $this->diagnostic_path( $path ),
-				'status'     => $status,
-				'request_id' => $upstream_request_id,
-			)
-		);
-
-		if ( $upstream_failed ) {
-			// Only these gateway startup failures are known to precede payment creation.
-			if ( 400 === $status && 'BAD_REQUEST' === $result_code && 'POST' === $method
-				&& ( str_ends_with( $path, '/payment-requests' ) || str_ends_with( $path, '/balance/topup' ) )
-				&& in_array( $decoded['error']['message'] ?? null, array( 'Paystack secret key not found', 'fastspring_username is required' ), true ) ) {
-				$result_code = 'PAYMENT_GATEWAY_UNAVAILABLE';
+	private function preferred_origin_index( int $origin_count ): int {
+		$stored = get_transient( self::PREFERRED_ORIGIN_TRANSIENT );
+		if ( is_numeric( $stored ) ) {
+			$index = (int) $stored;
+			if ( $index >= 0 && $index < $origin_count ) {
+				return $index;
 			}
-
-			throw new ApiException(
-				$this->safe_error_message( $status ),
-				$result_code,
-				$status,
-				$upstream_request_id,
-				$this->retry_after( $response, $decoded )
-			);
 		}
 
-		if ( $inconsistent ) {
-			throw new ApiException( 'BotSubscription returned inconsistent response metadata.', 'INCONSISTENT_RESPONSE', $status, $upstream_request_id );
+		return 0;
+	}
+
+	private function remember_preferred_origin( int $origin_index ): void {
+		set_transient( self::PREFERRED_ORIGIN_TRANSIENT, $origin_index, self::PREFERRED_ORIGIN_TTL_SECONDS );
+	}
+
+	private function attempt_timeout( ?int $timeout_seconds, int $max_attempts, int $attempt, float $overall_started, bool $is_mutation, int $retry_budget ): ?int {
+		if ( 1 === $max_attempts ) {
+			return null === $timeout_seconds
+				? PluginConfiguration::API_TIMEOUT_SECONDS
+				: max( 1, min( 30, $timeout_seconds ) );
 		}
 
-		return new ApiResponse( $status, $upstream_request_id, $decoded );
+		$default = $is_mutation ? self::MUTATION_ATTEMPT_TIMEOUT_SECONDS : self::RETRYABLE_ATTEMPT_TIMEOUT_SECONDS;
+		$base    = null === $timeout_seconds
+			? $default
+			: max( 1, min( 30, $timeout_seconds ) );
+
+		if ( 0 === $attempt ) {
+			return $base;
+		}
+
+		$remaining = (int) floor( $retry_budget - ( microtime( true ) - $overall_started ) );
+		if ( $remaining < 2 ) {
+			return null;
+		}
+
+		return max( 2, min( $base, $remaining ) );
+	}
+
+	private function should_continue_failover( int $attempt, int $max_attempts, int $origin_count, float $overall_started, int $retry_budget ): bool {
+		if ( $attempt + 1 >= $max_attempts ) {
+			return false;
+		}
+
+		if ( ( microtime( true ) - $overall_started ) >= ( $retry_budget - 2 ) ) {
+			return false;
+		}
+
+		// Pause briefly only after trying every configured route once; channel failover itself is immediate.
+		if ( $attempt > 0 && 0 === ( ( $attempt + 1 ) % $origin_count ) ) {
+			usleep( self::ROUND_BACKOFF_MICROSECONDS );
+		}
+
+		return true;
 	}
 
 	/**
@@ -516,7 +695,7 @@ final class Client {
 	 * @param array<string, mixed>  $parsed_args WordPress HTTP arguments.
 	 */
 	public function configure_curl( mixed $handle, array $parsed_args, string $url ): void {
-		if ( str_starts_with( $url, ApiConfiguration::base_url() . '/' ) ) {
+		if ( ApiConfiguration::is_allowed_url( $url ) ) {
 			curl_setopt( $handle, CURLOPT_CONNECTTIMEOUT, self::CONNECT_TIMEOUT_SECONDS );
 		}
 	}

@@ -16,8 +16,8 @@ authoritative webhook test vector. Use a disposable test key, the exact body
 bytes and the sender's signature header. A locally computed signature alone
 cannot establish compatibility with the sender.
 
-Each site still needs BotSubscription to authorize its OAuth return host before
-buyers can log in.
+Confirm website verification against a sandbox with a public HTTPS domain,
+including owner approval, proof renewal and both return readiness flags.
 
 ## Export the source for a new repository
 
@@ -37,7 +37,8 @@ and tests. Use the plugin ZIP below for WordPress installation.
 
 Run commands from the repository root. Tool requirements and locked dependency
 installation commands are documented in [Testing](testing.md). Packaging also
-requires Bash, GNU-compatible file utilities, `rg`, `zip`, `unzip`, and
+requires a Git checkout, Node.js 20 or newer, Bash, GNU-compatible file
+utilities, `cmp`, `rg`, `zip`, `unzip`, and
 `sha256sum`. There is no JavaScript compilation step: the checked-in assets are
 the distributable browser code.
 
@@ -64,12 +65,19 @@ curl --fail-with-body --silent --show-error https://api.botsubscription.com/v2/p
 
 ## Build
 
+Review the staged paths and diff before packaging. Include new runtime files
+in the index. Check both the author and committer fields and verify the
+remote repository and branch before publishing. Keep the ZIP, checksum,
+support reports and local configuration outside the source commit.
+
 ```sh
 scripts/build-release.sh
 ```
 
-The script stages an allowlist of runtime files and public operator
-documentation, normalizes permissions and timestamps, and writes
+The script selects runtime files and public operator documentation from
+the Git index. Each file must be a regular file whose bytes match the index.
+Ignored local files are excluded. The build normalizes permissions and
+timestamps, verifies the archive contents and writes
 `build/botsubscription-checkout-<version>.zip` plus its SHA-256 digest. Tests,
 contract notes, development dependencies, build configuration, and local
 temporary files are excluded.
@@ -83,8 +91,8 @@ The integration runner can test the packaged plugin instead of the source
 directory. For the current development version:
 
 ```sh
-(cd build && sha256sum -c botsubscription-checkout-0.6.9.zip.sha256)
-BOTSUBSCRIPTION_RELEASE_ZIP="$PWD/build/botsubscription-checkout-0.6.9.zip" \
+(cd build && sha256sum -c botsubscription-checkout-0.7.1.zip.sha256)
+BOTSUBSCRIPTION_RELEASE_ZIP="$PWD/build/botsubscription-checkout-0.7.1.zip" \
   tests/integration/run-wordpress.sh
 ```
 

@@ -12,19 +12,36 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class ApiConfiguration {
-	private const ENVIRONMENT = 'production';
+	private const DASHBOARD_URL = 'https://dash.botsubscription.com';
+	private const ENVIRONMENT   = 'production';
 
 	private const ORIGINS = array(
-		'production' => 'https://api.botsubscription.com',
+		'production' => array(
+			'https://api.botsubscription.com',
+			'https://api2.botsubscription.com',
+		),
 	);
 
 	public static function environment(): string {
 		return self::ENVIRONMENT;
 	}
 
+	public static function dashboard_url(): string {
+		return self::DASHBOARD_URL;
+	}
+
 	public static function base_url(): string {
+		return self::origins()[0];
+	}
+
+	/**
+	 * Ordered allowlisted API origins for outbound transport.
+	 *
+	 * @return non-empty-list<string>
+	 */
+	public static function origins(): array {
 		if ( self::has_local_override() ) {
-			return self::validate_local_origin( BOTSUBSCRIPTION_CHECKOUT_DEV_API_ORIGIN );
+			return array( self::validate_local_origin( BOTSUBSCRIPTION_CHECKOUT_DEV_API_ORIGIN ) );
 		}
 
 		return self::ORIGINS[ self::ENVIRONMENT ];
@@ -49,11 +66,29 @@ final class ApiConfiguration {
 	}
 
 	public static function url( string $path ): string {
+		return self::url_for_origin( self::base_url(), $path );
+	}
+
+	public static function url_for_origin( string $origin, string $path ): string {
+		if ( ! in_array( $origin, self::origins(), true ) ) {
+			throw new InvalidArgumentException( 'API origin must belong to the configured allowlist.' );
+		}
+
 		if ( ! str_starts_with( $path, '/' ) || str_starts_with( $path, '//' ) ) {
 			throw new InvalidArgumentException( 'API paths must be absolute paths on the configured origin.' );
 		}
 
-		return self::base_url() . $path;
+		return $origin . $path;
+	}
+
+	public static function is_allowed_url( string $url ): bool {
+		foreach ( self::origins() as $origin ) {
+			if ( str_starts_with( $url, $origin . '/' ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	public static function health_path(): string {

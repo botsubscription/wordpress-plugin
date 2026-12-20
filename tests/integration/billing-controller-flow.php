@@ -6,8 +6,9 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
 
 $billing_gate_mode    = 'enabled';
 $billing_gate_calls   = array();
+$billing_gate_keys    = array();
 $billing_gate_profile = array_fill_keys( array( 'name', 'email', 'address', 'city', 'region', 'postal', 'country', 'state_code', 'vat_number' ), null );
-$billing_gate_filter  = static function ( $preempt, array $args, string $url ) use ( &$billing_gate_mode, &$billing_gate_calls, &$billing_gate_profile, $project_id, $api_key, $customer_token, $http_response, $assert, $filter ) {
+$billing_gate_filter  = static function ( $preempt, array $args, string $url ) use ( &$billing_gate_mode, &$billing_gate_calls, &$billing_gate_keys, &$billing_gate_profile, $project_id, $api_key, $customer_token, $http_response, $assert, $filter ) {
 	$path = (string) wp_parse_url( $url, PHP_URL_PATH );
 	if ( '/v2/projects/' . $project_id . '/aliases' === $path ) {
 		$billing_gate_calls[] = 'aliases';
@@ -49,6 +50,9 @@ $billing_gate_filter  = static function ( $preempt, array $args, string $url ) u
 		$billing_gate_calls[] = $args['method'];
 		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'billing controller retains buyer authorization for private profile data' );
 		if ( 'PATCH' === $args['method'] ) {
+			$patch_key = (string) ( $args['headers']['Idempotency-Key'] ?? '' );
+			$assert( wp_is_uuid( $patch_key, 4 ), 'billing controller PATCH sends a UUID idempotency key' );
+			$billing_gate_keys[] = $patch_key;
 			if ( 'patch_validation' === $billing_gate_mode ) {
 				return $http_response(
 					422,
@@ -128,9 +132,11 @@ $response          = $billing_gate_post( 'billing-update', array( 'changes' => a
 $assert( 403 === $response->get_status() && ! in_array( 'PATCH', array_slice( $billing_gate_calls, $before ), true ), 'billing updates recheck toggled visibility before mutation' );
 $billing_gate_mode = 'timeout';
 $before            = count( $billing_gate_calls );
+$before_keys       = count( $billing_gate_keys );
 $response          = $billing_gate_post( 'billing-update', array( 'changes' => array( 'city' => 'Uncertain City' ) ) );
 $assert( $response->get_status() >= 400 && 'botsubscription_checkout_billing_update_unconfirmed' === ( $response->get_data()['code'] ?? '' ), 'uncertain billing update is distinguished from confirmed failure' );
-$assert( 1 === count( array_filter( array_slice( $billing_gate_calls, $before ), static fn( $call ): bool => 'PATCH' === $call ) ), 'billing controller never automatically retries uncertain PATCH' );
+$patch_keys = array_unique( array_slice( $billing_gate_keys, $before_keys ) );
+$assert( \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS === count( array_filter( array_slice( $billing_gate_calls, $before ), static fn( $call ): bool => 'PATCH' === $call ) ) && 1 === count( $patch_keys ), 'billing controller bounds PATCH failover with one stable idempotency key' );
 foreach ( array( 'patch_validation', 'read_validation' ) as $billing_gate_mode ) {
 	$before   = count( $billing_gate_calls );
 	$response = $billing_gate_post( 'billing-update', array( 'changes' => array( 'city' => 'Validation City' ) ) );

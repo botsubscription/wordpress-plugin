@@ -17,7 +17,8 @@ final class ApiException extends RuntimeException {
 		private readonly int $http_status = 0,
 		private readonly string $request_id = '',
 		private readonly ?int $retry_after_seconds = null,
-		private readonly string $diagnostic_code = ''
+		private readonly string $diagnostic_code = '',
+		private readonly string $current_hostname = ''
 	) {
 		parent::__construct( $message, $http_status );
 	}
@@ -40,5 +41,9 @@ final class ApiException extends RuntimeException {
 
 	public function diagnostic_code(): string {
 		return $this->diagnostic_code;
+	}
+
+	public function current_hostname(): string {
+		return $this->current_hostname;
 	}
 }

@@ -3,7 +3,7 @@ Tags: checkout, payments, subscriptions, discord, telegram
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.2
-Stable tag: 0.6.9
+Stable tag: 0.7.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -23,9 +23,8 @@ wallet credentials, customer profiles, and full webhook payloads are not stored
 by WordPress.
 
 The plugin connects to the BotSubscription API at https://api.botsubscription.com.
-Customer login requires BotSubscription to authorize the WordPress site's HTTPS
-return host; the API does not currently offer project-level redirect-host
-registration.
+Use Website verification to request approval of the WordPress HTTPS domain
+and check customer login and payment returns.
 
 Checkout supports hosted payment pages, saved payment methods, the Paddle
 relay and crypto payment instructions. Customers can review memberships,
@@ -44,8 +43,8 @@ request chat invitations, access billing documents and fund a project balance.
 5. In BotSubscription > Checkout, select an existing HTTPS page or create a draft.
    Use Checkout design > Add editable checkout block and open editor when you
    want WordPress visual controls for the actual checkout.
-6. Ask BotSubscription support to authorize that page's host as an OAuth
-   return host before customer testing.
+6. Open **BotSubscription > Website verification**. Request owner approval
+   and confirm that customer login and payment returns are both ready.
 7. Verify webhook registration and delivery on a public HTTPS site. Local
    loopback sites use polling and scheduled payment checks instead.
 8. Publish the checkout page. In Account pages, assign existing pages or
@@ -139,7 +138,16 @@ and are cleaned daily while the plugin is active.
 
 == Changelog ==
 
-= Unreleased =
+= 0.7.1 =
+
+* Make payment choices easier to scan and search large currency lists by code.
+* Separate manual payment checks from automatic polling and hide expired crypto instructions.
+* Identify the signed-in account and login service more clearly.
+
+= 0.7.0 =
+* Check the original membership payment or top-up automatically after a lost response.
+* Show checkout step timings under BotSubscription > Support.
+* Verify an HTTPS website with owner approval and check login and payment returns separately.
 * Connect to the production BotSubscription API.
 * Show a generic payment icon for every provider instead of bundled provider logos.
 * License the plugin under GPL-2.0-or-later.

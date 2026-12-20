@@ -42,6 +42,7 @@ final class Diagnostics {
 				'schema_version'  => (string) get_option( PluginConfiguration::SCHEMA_VERSION_OPTION, '' ),
 				'api_environment' => ApiConfiguration::environment(),
 				'api_origin'      => ApiConfiguration::base_url(),
+				'api_origins'     => ApiConfiguration::origins(),
 			),
 			'host'            => array(
 				'home_url'                        => home_url( '/' ),

@@ -8,8 +8,8 @@ use BotSubscription\Checkout\Checkout\PaymentMethodService;
 use BotSubscription\Checkout\Support\ApiTraceRecorder;
 use BotSubscription\Checkout\Support\Redactor;
 
-$method_id      = 'a0000000-0000-4000-8000-000000000001';
-$method_fixture = array(
+$method_id         = 'a0000000-0000-4000-8000-000000000001';
+$method_fixture    = array(
 	'payment_method_id'   => $method_id,
 	'merchant_account_id' => $merchant_id,
 	'user_id'             => 'synthetic-owner',
@@ -20,15 +20,17 @@ $method_fixture = array(
 		'external_id' => 'must-not-escape',
 	),
 );
-$method_mode    = 'normal';
-$method_calls   = array();
-$method_filter  = static function ( $preempt, array $args, string $url ) use ( &$counts, &$method_calls, &$method_mode, $method_fixture, $method_id, $merchant_id, $customer_token, $http_response, $assert, $filter ) {
+$method_mode       = 'normal';
+$method_calls      = array();
+$method_setup_keys = array();
+$method_filter     = static function ( $preempt, array $args, string $url ) use ( &$counts, &$method_calls, &$method_setup_keys, &$method_mode, $method_fixture, $method_id, $merchant_id, $customer_token, $http_response, $assert, $filter ) {
 	$path = (string) wp_parse_url( $url, PHP_URL_PATH );
 	if ( str_contains( $path, '/payment-methods' ) ) {
 		$method_calls[] = $args['method'];
 		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'saved methods use customer authorization only' );
 		if ( 'POST' === $args['method'] ) {
-			$body = json_decode( $args['body'], true );
+			$body                = json_decode( $args['body'], true );
+			$method_setup_keys[] = (string) ( $args['headers']['Idempotency-Key'] ?? '' );
 			$assert( ! isset( $body['provider'] ) && ! isset( $body['source_context'] ) && wp_is_uuid( $args['headers']['Idempotency-Key'] ?? '', 4 ), 'setup sends a UUID idempotency key and no provider or source context' );
 			$assert( str_contains( $body['success_url'], 'bs_page=payment-methods&botsubscription_method_return=success' ) && str_contains( $body['cancel_url'], 'bs_page=payment-methods&botsubscription_method_return=cancelled' ), 'both setup returns route to saved methods' );
 			$assert( str_starts_with( $body['success_url'], 'https://' ) && str_starts_with( $body['cancel_url'], 'https://' ), 'setup sends HTTPS return destinations' );
@@ -221,13 +223,16 @@ $assert( 'https://checkout.stripe.com/c/pay/synthetic-setup' === $setup_url, 'pr
 foreach ( array( 'setup_unsafe', 'setup_timeout' ) as $setup_mode ) {
 	$method_mode = $setup_mode;
 	$before      = count( $method_calls );
+	$before_keys = count( $method_setup_keys );
 	$rejected    = false;
 	try {
 		$method_service->setup( $method_context, $merchant_id );
 	} catch ( \BotSubscription\Checkout\Api\ApiException | \BotSubscription\Checkout\Checkout\CheckoutException $exception ) {
 		$rejected = true;
 	}
-	$assert( $rejected && count( $method_calls ) === $before + 1, 'unsafe or uncertain setup fails without an automatic POST retry' );
+	$expected_calls = 'setup_timeout' === $setup_mode ? \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS : 1;
+	$used_keys      = array_unique( array_slice( $method_setup_keys, $before_keys ) );
+	$assert( $rejected && count( $method_calls ) === $before + $expected_calls && 1 === count( $used_keys ), 'unsafe setup stays single-attempt and timeout failover reuses one idempotency key' );
 }
 $method_mode   = 'setup_timeout';
 $setup_input   = array(
@@ -238,9 +243,11 @@ $setup_input   = array(
 $catalog_cache = new ReflectionMethod( \BotSubscription\Checkout\Checkout\StorefrontService::class, 'cache_key' );
 delete_transient( $catalog_cache->invoke( new \BotSubscription\Checkout\Checkout\StorefrontService( $method_client ), $expected_customer_hash ) );
 delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'methods_setup|' . $authenticated_session_hash ), 0, 40 ) );
-$before   = count( $method_calls );
-$response = rest_do_request( $auth_post( $methods_route, $setup_input, $method_csrf ) );
-$assert( 500 <= $response->get_status() && count( $method_calls ) === $before + 1, 'uncertain setup through REST performs only one upstream setup request' );
+$before      = count( $method_calls );
+$before_keys = count( $method_setup_keys );
+$response    = rest_do_request( $auth_post( $methods_route, $setup_input, $method_csrf ) );
+$used_keys   = array_unique( array_slice( $method_setup_keys, $before_keys ) );
+$assert( 500 <= $response->get_status() && count( $method_calls ) === $before + \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS && 1 === count( $used_keys ), 'uncertain setup through REST bounds failover retries with one idempotency key' );
 $before   = count( $method_calls );
 $response = rest_do_request( $auth_post( $methods_route, $setup_input, $method_csrf ) );
 $assert( 429 === $response->get_status() && count( $method_calls ) === $before, 'uncertain setup cannot be immediately replayed through REST' );
