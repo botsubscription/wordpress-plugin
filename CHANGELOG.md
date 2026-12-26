@@ -4,8 +4,16 @@ All notable changes to BotSubscription for WordPress are recorded here. Releases
 semantic version numbers; unreleased changes are collected under an
 `Unreleased` heading before the next version is cut.
 
-## Unreleased
+## 1.0.1
 
+- Show a payment only to the signed-in customer who started it. Logging out, an expired login or another customer on the same browser no longer reveals an open payment.
+- Ask buyers to log in when their login expired during payment, then return them to the same payment.
+- Check the browser session, customer login or webhook signature in the REST permission callbacks.
+- Confirm that every database table and column exists before recording a completed setup. Activation explains a failure, and active sites show a notice and try again.
+- Confirm that the local login is removed before reporting a successful logout, and keep a page load in another tab from restoring it.
+- Load the checkout styles only on pages that show the checkout, including in classic themes.
+- Limit scheduled payment checks to the connected project.
+- Remove the scheduled jobs of individual payments and webhook events on deactivation and uninstall.
 - Load the WordPress page list once for all account page selectors and keep child pages of the checkout available for assignment.
 
 ## 1.0.0

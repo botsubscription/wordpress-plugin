@@ -1,6 +1,6 @@
 {
   "name": "botsubscription",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Development checks for the BotSubscription WordPress plugin.",
   "license": "GPL-2.0-or-later",

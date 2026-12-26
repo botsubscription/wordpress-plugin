@@ -16,15 +16,17 @@ final class WebhookVerifier {
 	private const FUTURE_SKEW_SECONDS = 300;
 
 	/**
-	 * @return array{id: string, event: string, created_at: string, schema_version: string, data: array<string, mixed>, meta?: array<string, mixed>}
+	 * Confirms the sender without interpreting the event.
+	 *
+	 * @throws WebhookException When the delivery is not authentic, current and meant for this project.
 	 */
-	public function verify(
+	public function verify_signature(
 		string $raw_body,
 		string $signature_header,
 		string $project_header,
 		string $secret,
 		string $configured_project
-	): array {
+	): void {
 		if ( '' === $raw_body || strlen( $raw_body ) > self::MAX_BODY_BYTES ) {
 			throw new WebhookException( 'Webhook body is missing or too large.', 'INVALID_BODY', 400 );
 		}
@@ -50,6 +52,19 @@ final class WebhookVerifier {
 		if ( ! hash_equals( $configured_project, $project_header ) ) {
 			throw new WebhookException( 'Webhook project does not match this site.', 'PROJECT_MISMATCH', 403 );
 		}
+	}
+
+	/**
+	 * @return array{id: string, event: string, created_at: string, schema_version: string, data: array<string, mixed>, meta?: array<string, mixed>}
+	 */
+	public function verify(
+		string $raw_body,
+		string $signature_header,
+		string $project_header,
+		string $secret,
+		string $configured_project
+	): array {
+		$this->verify_signature( $raw_body, $signature_header, $project_header, $secret, $configured_project );
 
 		try {
 			$envelope = json_decode( $raw_body, true, 32, JSON_THROW_ON_ERROR );

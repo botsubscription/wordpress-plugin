@@ -58,7 +58,7 @@ while HTTP 403 rejects a restricted key. Only a pair that passes every stage is
 protected and saved. The key becomes write-only
 afterward; **Connected and verified** and **An API key is saved securely**
 confirm its state without displaying it. Both credential fields are then
-locked, and the settings handler rejects replacement values even if a request
+read-only, and the settings handler rejects replacement values even if a request
 bypasses the disabled controls.
 
 To rotate a key or connect another project, remove any registered webhook, open

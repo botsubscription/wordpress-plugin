@@ -129,7 +129,7 @@ final class AttemptRepository {
 	/**
 	 * @return array<string, mixed>|null
 	 */
-	public function find_latest_active_by_session( string $session_hash, ?string $type = null, ?string $plan_id = null ): ?array {
+	public function find_latest_active( string $session_hash, string $customer_hash, string $project_id, ?string $type = null, ?string $plan_id = null ): ?array {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Session rotation, expiry and replacement can all invalidate an open payment.
@@ -137,6 +137,8 @@ final class AttemptRepository {
 			$wpdb->prepare(
 				"SELECT a.* FROM %i a
 				 WHERE a.session_hash = %s
+				 AND a.customer_hash = %s
+				 AND a.project_id = %s
 				 AND ( %s = '' OR a.request_type = %s )
 				 AND ( %s = '' OR ( a.plan_id = %s AND a.upstream_id IS NOT NULL ) )
 				 AND a.status IN ('submitting','action_required','pending')
@@ -150,6 +152,8 @@ final class AttemptRepository {
 				 LIMIT 1",
 				Schema::attempts_table(),
 				$session_hash,
+				$customer_hash,
+				$project_id,
 				(string) $type,
 				(string) $type,
 				(string) $plan_id,
@@ -262,7 +266,10 @@ final class AttemptRepository {
 		throw new RuntimeException( 'The checkout attempt changed while it was being updated.' );
 	}
 
-	public function reassign_session( string $old_session_hash, string $new_session_hash ): int {
+	/**
+	 * Carries a customer's attempts into their new browser session. Attempts of anyone else who used the browser stay behind.
+	 */
+	public function reassign_session( string $old_session_hash, string $new_session_hash, string $customer_hash, string $project_id ): int {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Rotate ownership of all attempts in a single update.
@@ -272,9 +279,13 @@ final class AttemptRepository {
 				'session_hash' => $new_session_hash,
 				'updated_at'   => gmdate( 'Y-m-d H:i:s' ),
 			),
-			array( 'session_hash' => $old_session_hash ),
+			array(
+				'session_hash'  => $old_session_hash,
+				'customer_hash' => $customer_hash,
+				'project_id'    => $project_id,
+			),
 			array( '%s', '%s' ),
-			array( '%s' )
+			array( '%s', '%s', '%s' )
 		);
 
 		if ( false === $updated ) {
@@ -287,7 +298,7 @@ final class AttemptRepository {
 	/**
 	 * @return list<array<string, mixed>>
 	 */
-	public function due_for_reconciliation( int $limit = 50 ): array {
+	public function due_for_reconciliation( string $project_id, int $limit = 50 ): array {
 		global $wpdb;
 
 		$now = gmdate( 'Y-m-d H:i:s' );
@@ -295,13 +306,15 @@ final class AttemptRepository {
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
 				"SELECT * FROM %i
-				 WHERE status IN ('submitting','action_required','pending')
+				 WHERE project_id = %s
+				 AND status IN ('submitting','action_required','pending')
 				 AND (last_error_code IS NULL OR last_error_code <> 'MANUAL_RECONCILIATION_REQUIRED')
 				 AND (next_poll_at IS NULL OR next_poll_at <= %s)
 				 AND expires_at > %s
 				 ORDER BY updated_at ASC
 				 LIMIT %d",
 				Schema::attempts_table(),
+				$project_id,
 				$now,
 				$now,
 				max( 1, min( 100, $limit ) )
@@ -310,6 +323,27 @@ final class AttemptRepository {
 		);
 
 		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
+	 * Encrypted requests that are too old to replay, whichever project created them.
+	 *
+	 * @return list<string> Attempt IDs.
+	 */
+	public function overdue_request_payloads( int $max_age_seconds, int $limit = 100 ): array {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- The overdue set changes with time and with every resolved payment.
+		$ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT attempt_id FROM %i WHERE request_payload <> '' AND created_at <= %s ORDER BY created_at ASC LIMIT %d",
+				Schema::attempts_table(),
+				gmdate( 'Y-m-d H:i:s', time() - $max_age_seconds ),
+				max( 1, min( 100, $limit ) )
+			)
+		);
+
+		return array_map( 'strval', $ids );
 	}
 
 	public function delete_expired(): int {

@@ -21,7 +21,15 @@ $assert( ! is_plugin_active( 'botsubscription/botsubscription.php' ), 'plugin de
 $assert( false === wp_next_scheduled( 'botsubscription_checkout_cleanup' ), 'cleanup schedule removed' );
 $assert( false === wp_next_scheduled( 'botsubscription_checkout_reconcile' ), 'reconciliation schedule removed' );
 $assert( false === wp_next_scheduled( 'botsubscription_checkout_repair_webhook' ), 'webhook repair schedule removed' );
-$assert( false === wp_next_scheduled( 'botsubscription_checkout_expire_request_payload' ), 'request payload expiry schedules removed' );
+$leftover_jobs = array();
+foreach ( _get_cron_array() as $jobs ) {
+	foreach ( array_keys( $jobs ) as $hook ) {
+		if ( str_starts_with( (string) $hook, 'botsubscription_checkout_' ) ) {
+			$leftover_jobs[] = $hook;
+		}
+	}
+}
+$assert( array() === $leftover_jobs, 'jobs for individual payments and webhook events are removed' );
 $assert( is_array( get_option( 'botsubscription_checkout_settings' ) ), 'settings preserved on deactivation' );
 
 $attempts_table = $wpdb->prefix . 'botsubscription_checkout_attempts';

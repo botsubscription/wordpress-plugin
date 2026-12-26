@@ -79,7 +79,10 @@ and a completed top-up is not treated as a membership or entitlement grant.
 Schema 6 can link a new top-up to the opaque identifier of the earlier
 attempt. Both records retain their own expiry. Provider returns and explicit
 status links carry a session-bound attempt identifier. Checkout removes it
-from the address bar and does not keep a pending order in tab storage.
+from the address bar. Only the customer who started a payment can read its
+status, so an expired login must be renewed first. When a customer chooses to
+log in for that check, the attempt identifier and the return result stay in
+tab storage until the next page load.
 
 The opaque checkout cookie uses the attempt retention period in effect when
 it is issued, bounded to 4–30 days. BotSubscription can expire or revoke login

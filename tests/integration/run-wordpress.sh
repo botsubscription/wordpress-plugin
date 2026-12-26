@@ -16,19 +16,25 @@ release_zip=${BOTSUBSCRIPTION_RELEASE_ZIP:-}
 test_path=/tests/integration
 
 cleanup() {
+	local result=$?
+	if (( result != 0 )) && [[ -s "${tmp_dir}/wp-cli.log" ]]; then
+		tail -n 40 "${tmp_dir}/wp-cli.log" >&2
+	fi
 	docker rm -f "${container_wp}" "${container_db}" >/dev/null 2>&1 || true
 	docker network rm "${network}" >/dev/null 2>&1 || true
 	rm -rf "${tmp_dir}"
 }
 
+# WP-CLI prints PHP notices to stderr, which the final check reads.
 wp_cli() {
 	docker run --rm --user 33:33 --volumes-from "${container_wp}" --network "${network}" \
+		-e WORDPRESS_DEBUG=1 \
 		-e WORDPRESS_DB_HOST="${container_db}" \
 		-e WORDPRESS_DB_USER=wordpress \
 		-e WORDPRESS_DB_PASSWORD \
 		-e WORDPRESS_DB_NAME=wordpress \
 		-e WORDPRESS_CONFIG_EXTRA="define('WP_ENVIRONMENT_TYPE', 'development');" \
-		"${wordpress_cli_image}" wp "$@"
+		"${wordpress_cli_image}" wp "$@" 2>>"${tmp_dir}/wp-cli.log"
 }
 
 trap cleanup EXIT
@@ -82,6 +88,7 @@ else
 fi
 
 docker run -d --name "${container_wp}" --network "${network}" -p "127.0.0.1:${port}:80" \
+	-e WORDPRESS_DEBUG=1 \
 	-e WORDPRESS_DB_HOST="${container_db}" \
 	-e WORDPRESS_DB_USER=wordpress \
 	-e WORDPRESS_DB_PASSWORD \
@@ -111,13 +118,28 @@ wp_cli core install \
 	--admin_email=admin@example.invalid \
 	--skip-email
 
+# A deliberate notice proves that both logs would reveal one before the plugin is activated.
+cli_notice='(fatal error|parse error|warning|notice|deprecated): .* in /.* on line [0-9]+'
+web_notice='PHP (warning|notice|deprecated)'
+wp_cli eval '_doing_it_wrong( "notice-probe", "notice-probe", "1.0" );'
+rg -qi "${cli_notice}" "${tmp_dir}/wp-cli.log"
+: >"${tmp_dir}/wp-cli.log"
+docker exec "${container_wp}" sh -c \
+	'echo "<?php require __DIR__ . \"/wp-load.php\"; _doing_it_wrong( \"notice-probe\", \"notice-probe\", \"1.0\" );" >/var/www/html/notice-probe.php'
+curl --silent --output /dev/null "http://127.0.0.1:${port}/notice-probe.php"
+docker exec "${container_wp}" rm /var/www/html/notice-probe.php
+docker logs "${container_wp}" >"${tmp_dir}/probe.log" 2>&1
+rg -qi "${web_notice}.*notice-probe" "${tmp_dir}/probe.log"
+
 if [[ -n "${release_zip}" ]]; then
 	wp_cli plugin install /release/plugin.zip --activate
 else
 	wp_cli plugin activate botsubscription
 fi
 
+test "$(wp_cli eval 'echo WP_DEBUG ? "on" : "off";')" = 'on'
 wp_cli eval-file "${test_path}/foundation.php"
+wp_cli eval-file "${test_path}/schema-flow.php"
 wp_cli eval-file "${test_path}/website-flow.php"
 wp_cli eval-file "${test_path}/local-api-flow.php"
 
@@ -232,9 +254,13 @@ wp_cli eval-file "${test_path}/upgrade-flow.php" verify
 wp_cli plugin deactivate botsubscription
 wp_cli eval-file "${test_path}/uninstall-delete.php"
 
-docker logs "${container_wp}" >"${tmp_dir}/wordpress.log" 2>&1
+docker logs "${container_wp}" 2>&1 | rg -v 'notice-probe' >"${tmp_dir}/wordpress.log"
 
-if rg -i 'fatal error|uncaught|parse error|wordpress database error|PHP (warning|notice|deprecated).*botsubscription' "${tmp_dir}/wordpress.log"; then
+if rg -i "fatal error|uncaught|parse error|wordpress database error|${web_notice}" "${tmp_dir}/wordpress.log"; then
+	exit 1
+fi
+
+if rg -i "${cli_notice}" "${tmp_dir}/wp-cli.log"; then
 	exit 1
 fi
 

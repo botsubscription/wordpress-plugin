@@ -16,6 +16,18 @@ completion takes precedence. Otherwise a signed-in buyer returns to the
 ordinary plan form. Each new purchase uses a fresh idempotency key. Retries
 of an uncertain submission retain its original key and request body.
 
+## Expired login
+
+A status read needs the customer who started the payment. When the login
+expired during payment or polling, checkout stops checking and asks the buyer
+to log in. Choosing to log in keeps the attempt identifier and return result
+in tab storage. The next page load removes them. Only a login callback uses
+them, so the same customer returns to the payment while an ordinary visit
+starts at plan selection. A different customer sees that the payment was not
+found. Once another customer has logged in on the browser, the first customer
+can no longer reopen an earlier payment there. Webhooks and scheduled checks
+still record its result.
+
 ## Interrupted submissions
 
 The browser can check the original form at the same-origin WordPress route

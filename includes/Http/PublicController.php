@@ -68,7 +68,7 @@ final class PublicController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'billing_request' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_customer' ),
 			)
 		);
 		register_rest_route(
@@ -77,7 +77,7 @@ final class PublicController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'create_topup' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_customer' ),
 			)
 		);
 		register_rest_route(
@@ -86,7 +86,7 @@ final class PublicController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'account_read' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_customer' ),
 			)
 		);
 		foreach (
@@ -102,7 +102,7 @@ final class PublicController {
 				array(
 					'methods'             => 'POST',
 					'callback'            => array( $this, $callback ),
-					'permission_callback' => '__return_true',
+					'permission_callback' => array( $this, 'permit_customer' ),
 				)
 			);
 		}
@@ -112,7 +112,7 @@ final class PublicController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'payment_methods' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_customer' ),
 			)
 		);
 		register_rest_route(
@@ -121,9 +121,11 @@ final class PublicController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'requirements' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_customer' ),
 			)
 		);
+
+		// Public: visitors need the login options before they have an account session. Customer data is added only after login.
 		register_rest_route(
 			PluginConfiguration::REST_NAMESPACE,
 			'/bootstrap',
@@ -140,7 +142,7 @@ final class PublicController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'create_attempt' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_customer' ),
 			)
 		);
 
@@ -150,7 +152,7 @@ final class PublicController {
 			array(
 				'methods'             => 'GET',
 				'callback'            => array( $this, 'attempt_status' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_customer_read' ),
 				'args'                => array(
 					'attempt_id' => array(
 						'type'     => 'string',
@@ -160,6 +162,7 @@ final class PublicController {
 			)
 		);
 
+		// Public: returns only the visitor's own CSRF token, which the browser must send with every POST request.
 		register_rest_route(
 			PluginConfiguration::REST_NAMESPACE,
 			'/auth/context',
@@ -176,7 +179,7 @@ final class PublicController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'start_login' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_session' ),
 			)
 		);
 
@@ -186,7 +189,7 @@ final class PublicController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'exchange_login' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_session' ),
 			)
 		);
 
@@ -196,9 +199,47 @@ final class PublicController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'logout' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_session' ),
 			)
 		);
+	}
+
+	/**
+	 * Same-origin request with a valid browser session and CSRF token.
+	 *
+	 * WordPress also runs permission callbacks after the response to build the Allow header.
+	 * They must not consume rate limits, call the API or write logs.
+	 */
+	public function permit_session( WP_REST_Request $request ): bool|WP_Error {
+		$session = $this->auth_mutation_session( $request );
+
+		return $session instanceof WP_Error ? $session : true;
+	}
+
+	/**
+	 * Buyers have no WordPress account, so access depends on their BotSubscription login instead of a capability.
+	 * Handlers confirm that login with the API before using it.
+	 */
+	public function permit_customer( WP_REST_Request $request ): bool|WP_Error {
+		$permission = $this->permit_session( $request );
+
+		return true === $permission ? $this->permit_customer_read() : $permission;
+	}
+
+	public function permit_customer_read(): bool|WP_Error {
+		if ( ! $this->configured() ) {
+			return $this->error( 'CONFIGURATION_REQUIRED', 503 );
+		}
+
+		if ( ! $this->transport_ready() ) {
+			return $this->error( 'HTTPS_REQUIRED', 503 );
+		}
+
+		$token = $this->session->current();
+
+		return null === $token || null === $this->auth->local_customer_hash( $this->session->hash( $token ) )
+			? $this->error( 'AUTHENTICATION_REQUIRED', 401 )
+			: true;
 	}
 
 	public function bootstrap(): WP_REST_Response|WP_Error {
@@ -224,13 +265,13 @@ final class PublicController {
 			$data['csrf_token']              = $this->session->csrf_token( $token );
 			$data['authentication']          = $customer->public_data();
 			$data['polling_timeout_seconds'] = PollingPolicy::browser_timeout_seconds();
-			$active_attempt                  = $this->attempts->latest_active_for_session( $session_hash );
+			$active_attempt                  = $customer->authenticated() ? $this->attempts->latest_active( $session_hash, $customer->customer_hash() ) : null;
 			$data['active_attempt_id']       = $active_attempt['attempt_id'] ?? null;
 			$data['active_plan_attempt_id']  = null;
 			$data['active_topup_attempt_id'] = null;
 			if ( null !== $active_attempt ) {
 				$is_topup                        = 'balance' === $active_attempt['request_type'];
-				$other                           = $this->attempts->latest_active_for_session( $session_hash, $is_topup ? 'plan' : 'balance' );
+				$other                           = $this->attempts->latest_active( $session_hash, $customer->customer_hash(), $is_topup ? 'plan' : 'balance' );
 				$data['active_plan_attempt_id']  = ( $is_topup ? $other : $active_attempt )['attempt_id'] ?? null;
 				$data['active_topup_attempt_id'] = ( $is_topup ? $active_attempt : $other )['attempt_id'] ?? null;
 			}

@@ -77,6 +77,30 @@ if ( ! $styled_page instanceof WP_Post ) {
 
 update_option( 'botsubscription_checkout_test_styled_page_id', $styled_page_id, false );
 
+// Classic themes load the front-end styles of every registered block on every page.
+add_filter( 'should_load_separate_core_block_assets', '__return_false', PHP_INT_MAX );
+add_filter( 'should_load_block_assets_on_demand', '__return_false', PHP_INT_MAX );
+$style_pages = array(
+	'front page'     => array( array(), false ),
+	'selected page'  => array( array( 'page_id' => $page_id ), true ),
+	'shortcode page' => array( array( 'page_id' => $shortcode_page_id ), true ),
+	'block page'     => array( array( 'page_id' => $styled_page_id ), true ),
+);
+foreach ( $style_pages as $name => list( $query, $expected ) ) {
+	wp_dequeue_style( 'botsubscription-checkout' );
+	$GLOBALS['wp_query']->query( $query );
+	do_action( 'wp_enqueue_scripts' );
+
+	if ( wp_style_is( 'botsubscription-checkout', 'enqueued' ) !== $expected ) {
+		fwrite( STDERR, "Failed: checkout styles are wrong for the {$name} of a classic theme.\n" );
+		exit( 1 );
+	}
+}
+wp_dequeue_style( 'botsubscription-checkout' );
+$GLOBALS['wp_query']->query( array() );
+remove_filter( 'should_load_separate_core_block_assets', '__return_false', PHP_INT_MAX );
+remove_filter( 'should_load_block_assets_on_demand', '__return_false', PHP_INT_MAX );
+
 $template_filter = static function ( string $path, array $attributes ): string {
 	unset( $path, $attributes );
 	return '/tests/fixtures/theme/checkout.php';

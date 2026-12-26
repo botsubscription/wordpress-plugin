@@ -131,8 +131,8 @@ The integration runner can test the packaged plugin instead of the source
 directory. For the current development version:
 
 ```sh
-(cd build && sha256sum -c botsubscription-1.0.0.zip.sha256)
-BOTSUBSCRIPTION_RELEASE_ZIP="$PWD/build/botsubscription-1.0.0.zip" \
+(cd build && sha256sum -c botsubscription-1.0.1.zip.sha256)
+BOTSUBSCRIPTION_RELEASE_ZIP="$PWD/build/botsubscription-1.0.1.zip" \
   tests/integration/run-wordpress.sh
 ```
 

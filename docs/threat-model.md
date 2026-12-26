@@ -94,7 +94,8 @@ diagnostic persistence.
 ### Cross-project or cross-customer access
 
 **Threats:** changing a project, plan, payment request, membership, or target ID;
-using a site key as buyer identity; subscribing to another buyer's live room.
+using a site key as buyer identity; subscribing to another buyer's live room;
+reading a payment left open by an earlier customer of a shared browser.
 
 **Controls:** one configured project boundary; strict UUID/string validation;
 fixed upstream routes; customer JWT required for customer-visible plans and
@@ -102,9 +103,12 @@ payment creation; project key limited to integration operations and
 project-scoped reconciliation; setup rejection of project keys that cannot
 reconcile; no caller-supplied user identity; local attempts bound to one-way
 opaque-session and keyed customer hashes; constant-time ownership comparisons;
-uncertain creation cannot replay under another customer; upstream response
-project, plan, merchant-account, and payment-request identifiers checked before
-use.
+status reads and login carry-over limited to the signed-in customer and the
+connected project; REST permission callbacks that check the browser session,
+CSRF token, customer login or webhook signature before a handler runs, with
+handlers repeating the check; uncertain creation cannot replay under another
+customer; upstream response project, plan, merchant-account, and
+payment-request identifiers checked before use.
 
 ### Duplicate payment
 

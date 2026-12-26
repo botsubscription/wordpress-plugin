@@ -22,7 +22,6 @@ use BotSubscription\Checkout\Checkout\BillingVisibilityService;
 use BotSubscription\Checkout\Checkout\ChatAccessService;
 use BotSubscription\Checkout\Checkout\PaymentMethodService;
 use BotSubscription\Checkout\Checkout\StorefrontService;
-use BotSubscription\Checkout\Config\PluginConfiguration;
 use BotSubscription\Checkout\Frontend\PortalNavigation;
 use BotSubscription\Checkout\Frontend\PortalPages;
 use BotSubscription\Checkout\Frontend\Renderer;
@@ -97,8 +96,8 @@ final class Plugin {
 		add_action( 'init', array( $proof, 'serve' ), 0 );
 		( new WebsiteController( $options, $protector, $client, $proof, $readiness ) )->register();
 
-		if ( PluginConfiguration::SCHEMA_VERSION !== (string) get_option( PluginConfiguration::SCHEMA_VERSION_OPTION, '' ) ) {
-			Schema::migrate();
+		if ( ! Schema::ensure_current() ) {
+			add_action( 'admin_notices', array( $this, 'render_storage_notice' ) );
 		}
 
 		( new AdminPage( $options, $protector, $connection_validator, $logger, $webhook_registration, $traces ) )->register();
@@ -125,5 +124,16 @@ final class Plugin {
 
 		( new PortalNavigation( new PortalPages( $options ) ) )->register();
 		( new Renderer( $options ) )->register();
+	}
+
+	public function render_storage_notice(): void {
+		if ( ! current_user_can( 'activate_plugins' ) ) {
+			return;
+		}
+
+		printf(
+			'<div class="notice notice-error"><p>%s</p></div>',
+			esc_html__( 'BotSubscription could not update its database tables, so checkout may not work. The plugin tries again every few minutes. If this message stays, ask your host to check that WordPress can create and change tables.', 'botsubscription' )
+		);
 	}
 }

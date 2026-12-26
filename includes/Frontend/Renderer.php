@@ -8,6 +8,7 @@ use BotSubscription\Checkout\Config\ApiConfiguration;
 use BotSubscription\Checkout\Config\PluginConfiguration;
 use BotSubscription\Checkout\Security\UrlPolicy;
 use BotSubscription\Checkout\Storage\OptionRepository;
+use WP_Post;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -24,6 +25,7 @@ final class Renderer {
 
 	public function register(): void {
 		add_action( 'init', array( $this, 'register_assets_and_block' ) );
+		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_page_style' ) );
 		add_action( 'template_redirect', array( $this, 'clean_payment_return' ), 1 );
 		add_shortcode( 'botsubscription_checkout', array( $this, 'shortcode' ) );
 		add_filter( 'the_content', array( $this, 'append_to_selected_page' ), 8 );
@@ -103,6 +105,24 @@ final class Renderer {
 			BOTSUBSCRIPTION_CHECKOUT_DIR . 'blocks/checkout',
 			array( 'render_callback' => array( $this, 'block' ) )
 		);
+	}
+
+	/**
+	 * Prints the styles in the page head when the page itself holds the checkout.
+	 *
+	 * Block metadata names them only for the editor, because classic themes load the front-end styles of every
+	 * registered block on every page. Checkouts placed elsewhere load them while rendering.
+	 */
+	public function enqueue_page_style(): void {
+		$page = is_singular() ? get_queried_object() : null;
+
+		if ( $page instanceof WP_Post
+			&& ( has_block( 'botsubscription/checkout', $page )
+				|| has_shortcode( $page->post_content, 'botsubscription_checkout' )
+				|| in_array( $page->ID, ( new PortalPages( $this->options ) )->assigned(), true ) )
+		) {
+			wp_enqueue_style( self::STYLE_HANDLE );
+		}
 	}
 
 	/**
@@ -399,6 +419,7 @@ final class Renderer {
 				'noPlans'              => __( 'No plans are currently available.', 'botsubscription' ),
 				'authRestrictedPlans'  => __( 'Some plans are unavailable for this account.', 'botsubscription' ),
 				'loginRequired'        => __( 'Use the account you want to join with. You can then choose a plan or open your existing memberships.', 'botsubscription' ),
+				'paymentLogin'         => __( 'Log in to check your payment. If you already paid, please don’t pay again.', 'botsubscription' ),
 				'localMode'            => __( 'Local test site. Login requires an approved return address.', 'botsubscription' ),
 				'loginWithDiscord'     => __( 'Log in with Discord', 'botsubscription' ),
 				'loginWithTelegram'    => __( 'Log in with Telegram', 'botsubscription' ),

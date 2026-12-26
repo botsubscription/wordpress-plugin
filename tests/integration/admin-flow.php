@@ -783,7 +783,7 @@ if ( 'verify_credentials_locked' === $operation ) {
 	$assert( 'stored' === $settings['last_health_check_target'], 'locked save changed the diagnostic target' );
 	$_GET['botsubscription_status'] = 'credentials_locked';
 	$markup                         = $render_admin();
-	$assert( str_contains( $markup, 'saved project and API key are locked' ), 'locked credential guidance is missing' );
+	$assert( str_contains( $markup, 'saved project and API key are read-only' ), 'read-only credential guidance is missing' );
 	$assert( ! str_contains( $markup, $invalid_api_key ), 'attempted replacement appears in administrator output' );
 	fwrite( STDOUT, "Locked credentials rejected an attempted replacement.\n" );
 	exit( 0 );

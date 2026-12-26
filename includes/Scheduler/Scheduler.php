@@ -97,7 +97,15 @@ final class Scheduler {
 	}
 
 	public function reconcile(): void {
-		foreach ( $this->attempts->due_for_reconciliation( 50 ) as $attempt ) {
+		// Deactivation removes the expiry job of each payment, so catch up on any that were missed.
+		foreach ( $this->attempts->overdue_request_payloads( PluginConfiguration::REQUEST_PAYLOAD_TTL_SECONDS ) as $attempt_id ) {
+			$this->attempt_service->expire_request_payload( $attempt_id );
+		}
+
+		// Records of a previously connected project cannot be read with the current credentials.
+		$project_id = $this->options->project_id();
+
+		foreach ( $this->attempts->due_for_reconciliation( $project_id, 50 ) as $attempt ) {
 			try {
 				$this->attempt_service->reconcile_record( $attempt );
 			} catch ( Throwable $exception ) {
@@ -111,7 +119,7 @@ final class Scheduler {
 			}
 		}
 
-		foreach ( $this->events->due( 50 ) as $event ) {
+		foreach ( $this->events->due( $project_id, 50 ) as $event ) {
 			$this->event_processor->process( (string) $event['event_id'] );
 		}
 

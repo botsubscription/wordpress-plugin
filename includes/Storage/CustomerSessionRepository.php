@@ -73,11 +73,40 @@ final class CustomerSessionRepository {
 		}
 	}
 
-	public function delete( string $session_hash ): void {
+	/**
+	 * Renews an existing login. Returns false when a logout removed it in the meantime, so it is never recreated.
+	 *
+	 * Every token envelope is encrypted with a new nonce, so a matching row always counts as changed.
+	 */
+	public function renew( string $session_hash, string $token_envelope, string $expires_at ): bool {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- The affected row count shows whether the login still exists.
+		$updated = $wpdb->update(
+			Schema::customer_sessions_table(),
+			array(
+				'token_payload' => $token_envelope,
+				'updated_at'    => gmdate( 'Y-m-d H:i:s' ),
+				'expires_at'    => $expires_at,
+			),
+			array( 'session_hash' => $session_hash ),
+			array( '%s', '%s', '%s' ),
+			array( '%s' )
+		);
+
+		if ( false === $updated ) {
+			throw new RuntimeException( 'The customer session could not be renewed.' );
+		}
+
+		return $updated > 0;
+	}
+
+	/** Returns false when the database refused the deletion. */
+	public function delete( string $session_hash ): bool {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Revocation must remove the stored session immediately.
-		$wpdb->delete(
+		return false !== $wpdb->delete(
 			Schema::customer_sessions_table(),
 			array( 'session_hash' => $session_hash ),
 			array( '%s' )

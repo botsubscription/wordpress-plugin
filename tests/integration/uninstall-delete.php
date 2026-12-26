@@ -14,6 +14,7 @@ set_transient( 'botsubscription_checkout_storefront', array( 'synthetic' => true
 set_transient( 'botsubscription_checkout_storefront_synthetic', array( 'synthetic' => true ), HOUR_IN_SECONDS );
 set_transient( 'botsubscription_checkout_rate_synthetic', array( 'count' => 1 ), HOUR_IN_SECONDS );
 set_transient( 'botsubscription_checkout_login_rejection', array( 'synthetic' => true ), 120 );
+set_transient( 'botsubscription_checkout_schema_retry', '1', 120 );
 for ( $index = 0; $index < 105; ++$index ) {
 	add_option( 'botsubscription_checkout_timing_' . $index, 'sample', '', false );
 }
@@ -51,6 +52,7 @@ $clean = false === get_option( 'botsubscription_checkout_settings', false )
 	&& false === get_option( 'botsubscription_checkout_timing_104' )
 	&& 'preserve' === get_option( 'botsubscription_checkout_timingother' )
 	&& false === get_transient( 'botsubscription_checkout_login_rejection' )
+	&& false === get_transient( 'botsubscription_checkout_schema_retry' )
 	&& false === get_option( '_transient_timeout_botsubscription_checkout_login_rejection', false )
 	&& null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $attempts_table ) ) )
 	&& null === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $events_table ) ) )

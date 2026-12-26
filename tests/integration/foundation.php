@@ -47,7 +47,7 @@ foreach ( array( 'botsubscription_checkout_attempts', 'botsubscription_checkout_
 	$attempt_columns = $wpdb->get_col( 'DESCRIBE ' . $wpdb->prefix . 'botsubscription_checkout_attempts' ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	$assert( in_array( 'request_payload', $attempt_columns, true ), 'attempt recovery payload column' );
 	$assert( in_array( 'customer_hash', $attempt_columns, true ), 'attempt customer ownership column' );
-	$assert( '6' === get_option( 'botsubscription_checkout_schema_version' ), 'current schema version' );
+	$assert( '7' === get_option( 'botsubscription_checkout_schema_version' ), 'current schema version' );
 
 $assert( shortcode_exists( 'botsubscription_checkout' ), 'shortcode registered' );
 $assert( WP_Block_Type_Registry::get_instance()->is_registered( 'botsubscription/checkout' ), 'block registered' );
@@ -60,6 +60,16 @@ $routes = rest_get_server()->get_routes();
 	$assert( isset( $routes['/botsubscription-checkout/v1/auth/exchange'] ), 'authentication exchange route registered' );
 	$assert( isset( $routes['/botsubscription-checkout/v1/auth/logout'] ), 'authentication logout route registered' );
 $assert( isset( $routes['/botsubscription-checkout/v1/webhooks'] ), 'webhook route registered' );
+$public_routes = array();
+foreach ( $routes as $route => $handlers ) {
+	foreach ( str_starts_with( $route, '/botsubscription-checkout/v1/' ) ? $handlers : array() as $handler ) {
+		if ( '__return_true' === $handler['permission_callback'] ) {
+			$public_routes[] = $route;
+		}
+	}
+}
+sort( $public_routes );
+$assert( array( '/botsubscription-checkout/v1/auth/context', '/botsubscription-checkout/v1/bootstrap' ) === $public_routes, 'only the login entry points are open to everyone' );
 $assert( false !== has_action( 'admin_post_botsubscription_checkout_create_page' ), 'checkout page action registered' );
 $assert( false !== has_action( 'admin_post_botsubscription_checkout_prepare_design' ), 'checkout design action registered' );
 $assert( false !== has_action( 'admin_post_botsubscription_checkout_download_support_report' ), 'support report action registered' );

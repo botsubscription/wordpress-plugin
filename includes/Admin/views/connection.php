@@ -56,9 +56,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 					name="project_id" required
 				<?php endif; ?>>
 				<?php if ( $has_api_key ) : ?>
-					<p class="description"><?php esc_html_e( 'The project ID is locked while a verified credential is saved. Remove the saved credentials explicitly before connecting a different project.', 'botsubscription' ); ?></p>
+					<p class="description"><?php esc_html_e( 'The project ID is read-only while a verified credential is saved. Remove the saved credentials explicitly before connecting a different project.', 'botsubscription' ); ?></p>
 				<?php else : ?>
-					<p class="description"><?php esc_html_e( 'The UUID of the single BotSubscription project represented by this site. It is locked after the credentials are verified.', 'botsubscription' ); ?></p>
+					<p class="description"><?php esc_html_e( 'The UUID of the single BotSubscription project represented by this site. It becomes read-only after the credentials are verified.', 'botsubscription' ); ?></p>
 				<?php endif; ?>
 			</td>
 		</tr>

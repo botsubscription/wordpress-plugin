@@ -34,12 +34,14 @@
 	}
 
 	var LOGIN_PAGE_KEY = 'botsubscription_checkout_login_page';
+	var LOGIN_PAYMENT_KEY = 'botsubscription_checkout_login_payment';
 	var pages = config.pages || {};
 	var nativePage = config.pageRole || 'checkout';
 	storageRemove('botsubscription_checkout_active_attempt');
 	storageRemove('botsubscription_checkout_cancel_return');
 	var authReturn = consumeAuthReturn();
-	var paymentReturn = consumePaymentReturn();
+	var loginPayment = consumeLoginPayment();
+	var paymentReturn = consumePaymentReturn() || loginPayment;
 	var methodReturn = new URLSearchParams(window.location.search).get('botsubscription_method_return');
 	var page = currentPage();
 	if (page !== 'checkout' && page !== nativePage && !nativeUrl(page)) { document.title = pages[page] + ' – ' + document.title; }
@@ -110,6 +112,16 @@
 		window.history.replaceState({}, document.title, url.toString());
 		if (!validAttemptId(attempt)) { return null; }
 		return { attempt: attempt, success: result === 'success', cancelled: result === 'cancelled' };
+	}
+
+	// Only a login callback resumes the payment. Any other visit discards it and starts at plan selection.
+	function consumeLoginPayment() {
+		var stored = storageGet(LOGIN_PAYMENT_KEY);
+		storageRemove(LOGIN_PAYMENT_KEY);
+		if (!authReturn || !stored) { return null; }
+		var parts = stored.split('|');
+		if (!validAttemptId(parts[0])) { return null; }
+		return { attempt: parts[0], success: parts[1] === 'success', cancelled: parts[1] === 'cancelled' };
 	}
 
 	function storageGet(key) {
@@ -357,6 +369,7 @@
 		this.refreshInFlight = false;
 		this.nextRefreshAt = 0;
 		this.viewGeneration = 0;
+		this.loginPayment = null;
 	}
 
 	Checkout.prototype.start = async function () {
@@ -402,13 +415,14 @@
 			this.csrfToken = payload.data.csrf_token;
 
 			var attemptId = this.recoveryAttemptId();
-			if (attemptId) {
-				await this.refreshAttempt(attemptId);
+			if (!this.bootstrapData.authentication || !this.bootstrapData.authentication.authenticated) {
+				if (attemptId) { this.renderPaymentLogin(attemptId, loginMessage); }
+				else { this.renderLogin(loginMessage); }
 				return;
 			}
 
-			if (!this.bootstrapData.authentication || !this.bootstrapData.authentication.authenticated) {
-				this.renderLogin(loginMessage);
+			if (attemptId) {
+				await this.refreshAttempt(attemptId);
 				return;
 			}
 
@@ -600,6 +614,16 @@
 		}
 	};
 
+	// Payment status is private to the buyer, so an expired login is renewed before checking it.
+	Checkout.prototype.renderPaymentLogin = function (attemptId, message) {
+		var result = paymentReturn && paymentReturn.attempt === attemptId
+			? (paymentReturn.success ? 'success' : paymentReturn.cancelled ? 'cancelled' : '')
+			: '';
+		this.attempt = null;
+		this.renderLogin(message || config.messages.paymentLogin);
+		this.loginPayment = attemptId + '|' + result;
+	};
+
 	Checkout.prototype.allowLoginRetry = function (button, seconds) {
 		if (!Number.isFinite(seconds) || seconds <= 0) {
 			return;
@@ -623,6 +647,11 @@
 		this.statusNode.textContent = config.messages.loginStarting;
 
 		try {
+			if (this.loginPayment) {
+				// Another tab may have replaced the browser session while this one waited for the payment.
+				var context = await this.request('/auth/context', { method: 'GET' });
+				this.csrfToken = context.data.csrf_token;
+			}
 			var payload = await this.request('/auth/login', {
 				method: 'POST',
 				body: JSON.stringify({ platform: platform })
@@ -635,6 +664,7 @@
 
 			if (page === 'checkout') { storageRemove(LOGIN_PAGE_KEY); }
 			else { storageSet(LOGIN_PAGE_KEY, page); }
+			if (this.loginPayment) { storageSet(LOGIN_PAYMENT_KEY, this.loginPayment); }
 			window.location.assign(destination);
 		} catch (error) {
 			this.statusNode.textContent = failureText(error);
@@ -2641,12 +2671,6 @@
 			return;
 		}
 
-		if (this.bootstrapData.authentication && !this.bootstrapData.authentication.authenticated) {
-			var signIn = text('button', config.messages.connectTitle, 'wp-element-button');
-			signIn.type = 'button';
-			signIn.addEventListener('click', function () { this.renderLogin(); }.bind(this));
-			this.paymentContent().appendChild(signIn);
-		}
 		if (balancePending && this.bootstrapData.authentication && this.bootstrapData.authentication.authenticated) {
 			this.paymentContent().appendChild(pageLink('balance', this.attempt.can_restart_topup ? config.messages.reviewTopup : config.messages.projectBalance, leftTopup ? 'wp-element-button' : ''));
 		}
@@ -2922,6 +2946,11 @@
 			}
 		} catch (error) {
 			if (generation !== this.viewGeneration || !document.documentElement.contains(this.root)) { return; }
+			if (machine.isAuthenticationRequired(error.code)) {
+				this.bootstrapData.authentication.authenticated = false;
+				this.renderPaymentLogin(attemptId);
+				return;
+			}
 			if (machine.isAttemptNotFound(error.code)) {
 				this.stopPolling();
 				this.attempt = null;

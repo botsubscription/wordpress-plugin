@@ -68,6 +68,8 @@ test('block metadata defines only public presentation attributes', () => {
 	assert.equal(block.supports.typography.fontSize, true);
 	assert.equal(block.supports.__experimentalBorder.radius, true);
 	assert.match(editor, /useBlockProps/);
+	assert.equal(block.editorStyle, 'botsubscription-checkout');
+	assert.equal(block.style, undefined, 'Classic themes would load a front-end block style on every page.');
 });
 
 test('provider-only network control remains hidden and disabled without capabilities', () => {

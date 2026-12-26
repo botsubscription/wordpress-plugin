@@ -12,6 +12,30 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Schema {
+	/**
+	 * Migrates outdated tables without interrupting the page load when the database refuses the change.
+	 */
+	public static function ensure_current(): bool {
+		if ( PluginConfiguration::SCHEMA_VERSION === (string) get_option( PluginConfiguration::SCHEMA_VERSION_OPTION, '' ) ) {
+			return true;
+		}
+
+		if ( false !== get_transient( PluginConfiguration::SCHEMA_RETRY_TRANSIENT ) ) {
+			return false;
+		}
+
+		try {
+			self::migrate();
+			return true;
+		} catch ( RuntimeException ) {
+			set_transient( PluginConfiguration::SCHEMA_RETRY_TRANSIENT, '1', 5 * MINUTE_IN_SECONDS );
+			return false;
+		}
+	}
+
+	/**
+	 * @throws RuntimeException When the database did not apply the current schema.
+	 */
 	public static function migrate(): void {
 		global $wpdb;
 
@@ -86,21 +110,47 @@ final class Schema {
 			KEY expires_at (expires_at)
 		) {$charset_collate};";
 
-		dbDelta( $attempts_sql );
-		dbDelta( $events_sql );
-		dbDelta( $sessions_sql );
+		$definitions = array(
+			$attempts_table => $attempts_sql,
+			$events_table   => $events_sql,
+			$sessions_table => $sessions_sql,
+		);
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read column metadata after dbDelta because it does not compare nullability.
-		$plan_column = $wpdb->get_row( $wpdb->prepare( 'SHOW COLUMNS FROM %i LIKE %s', $attempts_table, 'plan_id' ), ARRAY_A );
-		if ( is_array( $plan_column ) && 'NO' === $plan_column['Null'] ) {
+		foreach ( $definitions as $table => $sql ) {
+			dbDelta( $sql );
+
+			// dbDelta() does not report rejected statements, so compare the stored columns with the definition.
+			preg_match_all( '/^\s*([a-z_]+) /m', $sql, $expected );
+			if ( array() !== array_diff( $expected[1], array_keys( self::columns( $table ) ) ) ) {
+				throw new RuntimeException( 'The checkout tables could not be created.' );
+			}
+		}
+
+		// dbDelta() does not compare nullability.
+		if ( 'YES' !== ( self::columns( $attempts_table )['plan_id'] ?? '' ) ) {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange -- Balance payments require a nullable plan ID on upgraded sites.
 			$changed = $wpdb->query( $wpdb->prepare( 'ALTER TABLE %i MODIFY COLUMN plan_id varchar(191) NULL', $attempts_table ) );
-			if ( false === $changed ) {
+			if ( false === $changed || 'YES' !== ( self::columns( $attempts_table )['plan_id'] ?? '' ) ) {
 				throw new RuntimeException( 'The checkout attempt schema could not be updated.' );
 			}
 		}
 
 		update_option( PluginConfiguration::SCHEMA_VERSION_OPTION, PluginConfiguration::SCHEMA_VERSION, false );
+		delete_transient( PluginConfiguration::SCHEMA_RETRY_TRANSIENT );
+	}
+
+	/**
+	 * @return array<string, string> Nullability by column name. Empty when the table does not exist.
+	 */
+	private static function columns( string $table ): array {
+		global $wpdb;
+
+		$suppressed = $wpdb->suppress_errors();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- The migration must see the columns the database actually stored.
+		$rows = $wpdb->get_results( $wpdb->prepare( 'DESCRIBE %i', $table ), ARRAY_A );
+		$wpdb->suppress_errors( $suppressed );
+
+		return array_column( is_array( $rows ) ? $rows : array(), 'Null', 'Field' );
 	}
 
 	public static function attempts_table(): string {

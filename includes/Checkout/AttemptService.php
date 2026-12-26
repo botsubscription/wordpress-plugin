@@ -45,19 +45,12 @@ final class AttemptService {
 	 */
 	public function lookup( array $input, string $session_hash, string $type ): ?array {
 		$key      = $this->uuid( $input['idempotency_key'] ?? null, 'INVALID_IDEMPOTENCY_KEY' );
-		$customer = $this->auth->local_customer_hash( $session_hash );
-		if ( null === $customer ) {
-			throw new CheckoutException( 'Sign in again.', 'AUTHENTICATION_REQUIRED', 401 );
-		}
-		$record = $this->attempts->find_by_idempotency_key( $key );
+		$customer = $this->signed_in_customer( $session_hash );
+		$record   = $this->attempts->find_by_idempotency_key( $key );
 		if ( null === $record ) {
 			return null;
 		}
-		if ( $this->options->project_id() !== $record['project_id'] ) {
-			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
-		}
-		$this->assert_session( $record, $session_hash );
-		$this->assert_customer( $record, $customer );
+		$this->assert_owner( $record, $session_hash, $customer );
 		$this->assert_replay( $record, $input, $type );
 
 		// Status polling may replay an unresolved creation. Wait for the original writer instead.
@@ -76,8 +69,7 @@ final class AttemptService {
 		$existing        = $this->attempts->find_by_idempotency_key( $idempotency_key );
 
 		if ( null !== $existing ) {
-			$this->assert_session( $existing, $session_hash );
-			$this->assert_customer( $existing, $customer->customer_hash() );
+			$this->assert_owner( $existing, $session_hash, $customer->customer_hash() );
 			$this->assert_replay( $existing, $input );
 			if ( Status::FAILED === $existing['status'] && in_array( $existing['last_error_code'], array( 'DUPLICATE_ACTIVE_SUBSCRIPTION', 'DUPLICATE_ACTIVE_MEMBERSHIP', 'PURCHASE_IN_PROGRESS', 'RENEWAL_IN_PROGRESS' ), true ) ) {
 				$conflict = new CheckoutException(
@@ -248,8 +240,7 @@ final class AttemptService {
 		$key      = $this->uuid( $input['idempotency_key'] ?? null, 'INVALID_IDEMPOTENCY_KEY' );
 		$existing = $this->attempts->find_by_idempotency_key( $key );
 		if ( null !== $existing ) {
-			$this->assert_session( $existing, $session_hash );
-			$this->assert_customer( $existing, $customer->customer_hash() );
+			$this->assert_owner( $existing, $session_hash, $customer->customer_hash() );
 			$this->assert_replay( $existing, $input, 'balance' );
 			return $this->public_view( $existing );
 		}
@@ -314,11 +305,10 @@ final class AttemptService {
 	 */
 	private function check_previous_payment( array $input, string $session_hash, CustomerContext $customer, string $type, ?string $method_id ): ?array {
 		$previous = $this->attempts->find( $this->uuid( $input['replace_attempt_id'], 'INVALID_ATTEMPT_ID' ) );
-		if ( null === $previous || $this->options->project_id() !== $previous['project_id'] ) {
+		if ( null === $previous ) {
 			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
 		}
-		$this->assert_session( $previous, $session_hash );
-		$this->assert_customer( $previous, $customer->customer_hash() );
+		$this->assert_owner( $previous, $session_hash, $customer->customer_hash() );
 		if ( null !== $method_id || $type !== $previous['request_type'] || empty( $previous['upstream_id'] ) ) {
 			throw new CheckoutException( 'The checkout details do not match.', 'PAYMENT_RESUME_UNAVAILABLE', 409 );
 		}
@@ -386,8 +376,7 @@ final class AttemptService {
 				throw new CheckoutException( 'The checkout attempt could not be started.', 'ATTEMPT_STORAGE_FAILED', 500 );
 			}
 
-			$this->assert_session( $existing, $session_hash );
-			$this->assert_customer( $existing, $customer->customer_hash() );
+			$this->assert_owner( $existing, $session_hash, $customer->customer_hash() );
 			$this->assert_replay( $existing, $input, $request_type );
 			return $this->public_view( $existing );
 		}
@@ -439,13 +428,15 @@ final class AttemptService {
 	 */
 	public function status( string $attempt_id, string $session_hash, bool $manual = false ): array {
 		$attempt_id = $this->uuid( $attempt_id, 'INVALID_ATTEMPT_ID' );
+		$customer   = $this->signed_in_customer( $session_hash );
 		$record     = $this->attempts->find( $attempt_id );
 
 		if ( null === $record ) {
 			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
 		}
 
-		$this->assert_session( $record, $session_hash );
+		// The project key below can read any payment in the project, so ownership is settled here.
+		$this->assert_owner( $record, $session_hash, $customer );
 
 		if ( Status::is_terminal( (string) $record['status'] ) ) {
 			return $this->public_view( $record );
@@ -518,7 +509,7 @@ final class AttemptService {
 	public function reconcile_upstream_id( string $upstream_id ): array {
 		$record = $this->attempts->find_by_upstream_id( $upstream_id );
 
-		if ( null === $record ) {
+		if ( null === $record || $this->options->project_id() !== $record['project_id'] ) {
 			throw new CheckoutException( 'No local checkout attempt matches this payment request.', 'ATTEMPT_NOT_FOUND', 404 );
 		}
 
@@ -530,8 +521,8 @@ final class AttemptService {
 	/**
 	 * @return array<string, mixed>|null
 	 */
-	public function latest_active_for_session( string $session_hash, ?string $type = null ): ?array {
-		$record = $this->attempts->find_latest_active_by_session( $session_hash, $type );
+	public function latest_active( string $session_hash, string $customer_hash, ?string $type = null ): ?array {
+		$record = $this->attempts->find_latest_active( $session_hash, $customer_hash, $this->options->project_id(), $type );
 
 		return null === $record ? null : $this->public_view( $record );
 	}
@@ -824,12 +815,8 @@ final class AttemptService {
 		if ( 'PURCHASE_IN_PROGRESS' !== $code || 'plan' !== $record['request_type'] || empty( $record['plan_id'] ) ) {
 			return '';
 		}
-		$prior = $this->attempts->find_latest_active_by_session( $record['session_hash'], 'plan', $record['plan_id'] );
-		if ( null === $prior || $prior['project_id'] !== $this->options->project_id()
-			|| empty( $prior['customer_hash'] ) || ! hash_equals( $prior['customer_hash'], $record['customer_hash'] ) ) {
-			return '';
-		}
-		return $prior['attempt_id'];
+		$prior = $this->attempts->find_latest_active( $record['session_hash'], $record['customer_hash'], $this->options->project_id(), 'plan', $record['plan_id'] );
+		return null === $prior ? '' : $prior['attempt_id'];
 	}
 
 	/**
@@ -977,15 +964,29 @@ final class AttemptService {
 		return $view;
 	}
 
+	private function signed_in_customer( string $session_hash ): string {
+		$customer_hash = $this->auth->local_customer_hash( $session_hash );
+
+		if ( null === $customer_hash ) {
+			throw new CheckoutException( 'Sign in again.', 'AUTHENTICATION_REQUIRED', 401 );
+		}
+
+		return $customer_hash;
+	}
+
 	/**
+	 * A browser session outlives logins and project changes, so it never proves ownership alone.
+	 *
 	 * @param array<string, mixed> $record Local record.
 	 */
-	private function assert_session( array $record, string $session_hash ): void {
+	private function assert_owner( array $record, string $session_hash, string $customer_hash ): void {
 		$stored = isset( $record['session_hash'] ) && is_string( $record['session_hash'] ) ? $record['session_hash'] : '';
 
-		if ( 64 !== strlen( $stored ) || ! hash_equals( $stored, $session_hash ) ) {
+		if ( $this->options->project_id() !== $record['project_id'] || 64 !== strlen( $stored ) || ! hash_equals( $stored, $session_hash ) ) {
 			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
 		}
+
+		$this->assert_customer( $record, $customer_hash );
 	}
 
 	/**

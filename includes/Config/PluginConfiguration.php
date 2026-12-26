@@ -14,7 +14,8 @@ final class PluginConfiguration {
 	public const SETTINGS_OPTION             = 'botsubscription_checkout_settings';
 	public const API_DIAGNOSTICS_OPTION      = 'botsubscription_checkout_api_diagnostics';
 	public const SCHEMA_VERSION_OPTION       = 'botsubscription_checkout_schema_version';
-	public const SCHEMA_VERSION              = '6';
+	public const SCHEMA_VERSION              = '7';
+	public const SCHEMA_RETRY_TRANSIENT      = 'botsubscription_checkout_schema_retry';
 	public const CLEANUP_HOOK                = 'botsubscription_checkout_cleanup';
 	public const RECONCILIATION_HOOK         = 'botsubscription_checkout_reconcile';
 	public const PROCESS_WEBHOOK_HOOK        = 'botsubscription_checkout_process_webhook';

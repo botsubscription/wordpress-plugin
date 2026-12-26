@@ -116,6 +116,13 @@ their own status, webhook identity and expiry. A rejected create has no
 upstream ID and leaves the original recoverable. Existing rows start with
 a null reference, and older versions can ignore the column.
 
+Schema version 7 keeps the same layout. It makes every site confirm once that
+all tables and columns exist. `dbDelta()` does not report a rejected
+statement, so the version is recorded only after every defined column exists
+and `plan_id` accepts null. Column types are not compared. Activation stops
+with an explanation when that check fails. An active site keeps running, shows
+administrators a notice and tries again after five minutes.
+
 ## Consequences
 
 The tables are operational caches and ledgers, never billing or entitlement

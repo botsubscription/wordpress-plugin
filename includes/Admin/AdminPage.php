@@ -575,10 +575,10 @@ final class AdminPage {
 		$messages = array(
 			'website_project_mismatch'                 => array( 'error', __( 'The saved website proof belongs to another project. Check your project ID or remove the local proof before switching projects.', 'botsubscription' ) ),
 			'saved'                                    => array( 'success', __( 'Settings saved.', 'botsubscription' ) ),
-			'connection_saved'                         => array( 'success', __( 'The connection was verified, the project credentials were saved and locked, and the webhook was registered automatically.', 'botsubscription' ) ),
+			'connection_saved'                         => array( 'success', __( 'The connection was verified, the project credentials were saved, and the webhook was registered automatically.', 'botsubscription' ) ),
 			'connection_saved_local'                   => array( 'success', __( 'Connection verified and credentials saved. Local checkout will check payment status by polling.', 'botsubscription' ) ),
-			'connection_saved_webhook_failed'          => array( 'error', __( 'The project credentials were verified, saved, and locked, but webhook registration failed. Event delivery is degraded until the automatic repair or an immediate manual retry succeeds.', 'botsubscription' ) ),
-			'credentials_locked'                       => array( 'error', __( 'The saved project and API key are locked. Use the confirmed removal process before connecting different credentials.', 'botsubscription' ) ),
+			'connection_saved_webhook_failed'          => array( 'error', __( 'The project credentials were verified and saved, but webhook registration failed. Event delivery is degraded until the automatic repair or an immediate manual retry succeeds.', 'botsubscription' ) ),
+			'credentials_locked'                       => array( 'error', __( 'The saved project and API key are read-only. Use the confirmed removal process before connecting different credentials.', 'botsubscription' ) ),
 			'credentials_removed'                      => array( 'success', __( 'The saved project and API credential were permanently removed from this WordPress site.', 'botsubscription' ) ),
 			'credential_removal_confirmation_required' => array( 'error', __( 'Confirm that you understand the checkout impact before removing saved credentials.', 'botsubscription' ) ),
 			'remove_webhook_before_credentials'        => array( 'error', __( 'Remove the registered webhook before removing the saved credentials.', 'botsubscription' ) ),
@@ -721,7 +721,7 @@ final class AdminPage {
 		}
 
 		if ( 'CREDENTIAL_DECRYPTION_FAILED' === $code ) {
-			return __( 'The saved API key can no longer be decrypted. Remove the locked credentials, then connect the project again.', 'botsubscription' );
+			return __( 'The saved API key can no longer be decrypted. Remove the saved credentials, then connect the project again.', 'botsubscription' );
 		}
 
 		if ( 1 === preg_match( '/(?:MALFORMED|INVALID|INCONSISTENT|RESPONSE_TOO_LARGE|CATALOG_LIMIT)/', $code ) ) {

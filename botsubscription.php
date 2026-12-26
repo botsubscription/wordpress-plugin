@@ -3,7 +3,7 @@
  * Plugin Name: BotSubscription
  * Plugin URI: https://github.com/botsubscription/wordpress-plugin
  * Description: Sell Telegram and Discord memberships on WordPress with BotSubscription. Let customers choose a plan, pay and join their chats.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Requires at least: 6.5
  * Requires PHP: 8.2
  * Author: BotSubscription
@@ -30,7 +30,7 @@ if ( defined( 'BOTSUBSCRIPTION_CHECKOUT_FILE' ) ) {
 	return;
 }
 
-define( 'BOTSUBSCRIPTION_CHECKOUT_VERSION', '1.0.0' );
+define( 'BOTSUBSCRIPTION_CHECKOUT_VERSION', '1.0.1' );
 define( 'BOTSUBSCRIPTION_CHECKOUT_FILE', __FILE__ );
 define( 'BOTSUBSCRIPTION_CHECKOUT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'BOTSUBSCRIPTION_CHECKOUT_URL', plugin_dir_url( __FILE__ ) );

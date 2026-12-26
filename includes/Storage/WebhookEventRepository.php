@@ -122,18 +122,20 @@ final class WebhookEventRepository {
 	/**
 	 * @return list<array<string, mixed>>
 	 */
-	public function due( int $limit = 50 ): array {
+	public function due( string $project_id, int $limit = 50 ): array {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Retry deadlines and worker state must be evaluated together.
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
 				"SELECT * FROM %i
-				 WHERE status IN ('accepted','retry')
+				 WHERE project_id = %s
+				 AND status IN ('accepted','retry')
 				 AND next_attempt_at <= %s
 				 ORDER BY received_at ASC
 				 LIMIT %d",
 				Schema::events_table(),
+				$project_id,
 				gmdate( 'Y-m-d H:i:s' ),
 				max( 1, min( 100, $limit ) )
 			),

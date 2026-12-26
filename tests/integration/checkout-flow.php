@@ -8,6 +8,7 @@ use BotSubscription\Checkout\Config\ApiConfiguration;
 use BotSubscription\Checkout\Config\PluginConfiguration;
 use BotSubscription\Checkout\Security\PublicSession;
 use BotSubscription\Checkout\Security\SecretProtector;
+use BotSubscription\Checkout\Storage\CustomerSessionRepository;
 use BotSubscription\Checkout\Storage\OptionRepository;
 use BotSubscription\Checkout\Storage\Schema;
 
@@ -1009,13 +1010,16 @@ require __DIR__ . '/topup-flow.php';
 require __DIR__ . '/attempt-concurrency.php';
 
 $_COOKIE[ $cookie_name ] = str_repeat( 'A', 43 );
-$foreign_response        = rest_do_request( $status_request );
-$assert( 404 === $foreign_response->get_status(), 'another browser session cannot read the attempt' );
-for ( $read = 1; $read < 60; ++$read ) {
-	$assert( 404 === rest_do_request( $status_request )->get_status(), 'status reads preserve ownership checks within the session allowance' );
+$assert( 401 === rest_do_request( $status_request )->get_status(), 'payment status requires a customer login' );
+$foreign_sessions = new CustomerSessionRepository();
+$foreign_hash     = $browser_session->hash( $_COOKIE[ $cookie_name ] );
+$foreign_sessions->save( $foreign_hash, $project_id, str_repeat( '0', 64 ), 'discord', $protector->encrypt( 'synthetic.foreign.signature' ), gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ) );
+for ( $read = 0; $read < 60; ++$read ) {
+	$assert( 404 === rest_do_request( $status_request )->get_status(), 'another customer cannot read the attempt' );
 }
 $limited_status = rest_do_request( $status_request );
 $assert( 429 === $limited_status->get_status() && ( $limited_status->get_data()['data']['retry_after_seconds'] ?? 0 ) > 0, 'excess status reads return a bounded retry delay' );
+$foreign_sessions->delete( $foreign_hash );
 $foreign_bootstrap = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/bootstrap' ) );
 $assert( null === ( $foreign_bootstrap->get_data()['data']['active_attempt_id'] ?? null ), 'another browser session cannot discover the attempt' );
 $assert( false === ( $foreign_bootstrap->get_data()['data']['authentication']['authenticated'] ?? null ), 'another browser session must authenticate independently' );
@@ -1061,7 +1065,35 @@ $assert(
 	'failed upstream logout retains the encrypted session for a revocation retry'
 );
 
-$logout_failure  = false;
+$logout_failure = false;
+$refuse_delete  = static fn ( string $query ): string => str_starts_with( $query, 'DELETE FROM `' . Schema::customer_sessions_table() . '`' ) ? 'DELETE FROM botsubscription_missing_table' : $query;
+$suppressed     = $wpdb->suppress_errors();
+add_filter( 'query', $refuse_delete );
+$unconfirmed_logout = rest_do_request(
+	$auth_post(
+		'/botsubscription-checkout/v1/auth/logout',
+		array(),
+		(string) $bootstrap_data['csrf_token']
+	)
+);
+$assert( 503 === $unconfirmed_logout->get_status(), 'logout does not report success while the local session remains' );
+$assert( 'botsubscription_checkout_logout_retry_required' === ( $unconfirmed_logout->get_data()['code'] ?? '' ), 'a refused local deletion asks the customer to log out again' );
+
+$refuse_read       = static fn ( string $query ): string => str_starts_with( $query, 'SELECT * FROM `' . Schema::customer_sessions_table() . '`' ) ? 'SELECT * FROM botsubscription_missing_table' : $query;
+add_filter( 'query', $refuse_read );
+$unreadable_logout = rest_do_request(
+	$auth_post(
+		'/botsubscription-checkout/v1/auth/logout',
+		array(),
+		(string) $bootstrap_data['csrf_token']
+	)
+);
+remove_filter( 'query', $refuse_read );
+remove_filter( 'query', $refuse_delete );
+$wpdb->suppress_errors( $suppressed );
+$assert( 503 === $unreadable_logout->get_status(), 'logout does not mistake an unreadable session for a finished logout' );
+$assert( 2 === $counts['logout'], 'an unreadable session reaches no upstream logout' );
+
 $logout_response = rest_do_request(
 	$auth_post(
 		'/botsubscription-checkout/v1/auth/logout',
@@ -1071,7 +1103,7 @@ $logout_response = rest_do_request(
 );
 $assert( 200 === $logout_response->get_status(), 'customer logout succeeds' );
 $assert( false === ( $logout_response->get_data()['data']['authenticated'] ?? null ), 'logout returns only an unauthenticated public projection' );
-$assert( 2 === $counts['logout'], 'logout retries upstream revocation after a transient failure' );
+$assert( 3 === $counts['logout'], 'logout retries upstream revocation after each failure' );
 $assert(
 	0 === (int) $wpdb->get_var(
 		$wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE session_hash = %s', Schema::customer_sessions_table(), $authenticated_session_hash )
@@ -1084,6 +1116,8 @@ delete_transient( $attempt_rate_key );
 $post_logout_create = rest_do_request( $create_request );
 $assert( 401 === $post_logout_create->get_status(), 'payment creation is blocked after logout' );
 $assert( 'botsubscription_checkout_authentication_required' === ( $post_logout_create->get_data()['code'] ?? '' ), 'post-logout payment failure requires a fresh login' );
+
+require __DIR__ . '/shared-browser.php';
 
 remove_filter( 'pre_http_request', $filter, 10 );
 remove_filter( 'page_link', $page_link_filter, 10 );

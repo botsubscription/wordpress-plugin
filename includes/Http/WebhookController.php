@@ -21,6 +21,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class WebhookController {
+	private bool $rejection_logged = false;
+
 	public function __construct(
 		private readonly OptionRepository $options,
 		private readonly SecretProtector $protector,
@@ -41,9 +43,48 @@ final class WebhookController {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'receive' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit' ),
 			)
 		);
+	}
+
+	/**
+	 * BotSubscription signs each delivery with the webhook secret, so the signature takes the place of a WordPress user.
+	 */
+	public function permit( WP_REST_Request $request ): bool|WP_Error {
+		if ( ! $this->transport_ready() ) {
+			return $this->error( 'HTTPS_REQUIRED', 503 );
+		}
+
+		try {
+			$this->verifier->verify_signature(
+				$request->get_body(),
+				(string) $request->get_header( 'x-webhook-signature' ),
+				(string) $request->get_header( 'x-project-id' ),
+				$this->options->webhook_secret( $this->protector ),
+				$this->options->project_id()
+			);
+
+			return true;
+		} catch ( WebhookException $exception ) {
+			$this->log_rejection( 'webhook_rejected', array( 'error_code' => $exception->error_code() ) );
+			return $this->error( $exception->error_code(), $exception->http_status() );
+		} catch ( RuntimeException $exception ) {
+			$this->log_rejection( 'webhook_unavailable', array( 'error_type' => get_class( $exception ) ) );
+			return $this->error( 'WEBHOOK_UNAVAILABLE', 503 );
+		}
+	}
+
+	/**
+	 * WordPress repeats the permission check after the response to build the Allow header.
+	 *
+	 * @param array<string, string> $context Safe diagnostic fields.
+	 */
+	private function log_rejection( string $event, array $context ): void {
+		if ( ! $this->rejection_logged ) {
+			$this->rejection_logged = true;
+			$this->logger->debug( $event, $context );
+		}
 	}
 
 	public function receive( WP_REST_Request $request ): WP_REST_Response|WP_Error {

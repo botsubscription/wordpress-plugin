@@ -4,7 +4,7 @@ Tags: memberships, telegram, discord, subscriptions, checkout
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.2
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -96,8 +96,9 @@ and selected redacted API exchanges to BotSubscription support.
    checkout link. Customers see the account sections after signing in.
 9. Complete a test login and purchase with a sandbox payment option.
 
-Both credential fields are locked after verification. Replacing them requires
-explicitly removing the webhook and confirming credential removal.
+Both credential fields become read-only after verification, which prevents
+accidental changes to a working connection. To connect other credentials,
+remove the webhook and confirm credential removal first.
 
 Public checkout requires HTTPS. HTTP is allowed only for an exact loopback URL
 when WordPress explicitly runs as a local or development environment, and the
@@ -196,6 +197,14 @@ and are cleaned daily while the plugin is active.
 2. Open included chats from the Memberships page.
 
 == Changelog ==
+
+= 1.0.1 =
+
+* Show a payment only to the signed-in customer who started it, also after a logout or an expired login on a shared browser.
+* Ask customers to log in again when their login expired during a payment, then return them to the same payment.
+* Check the customer login, browser session or webhook signature before each REST request that needs it.
+* Confirm that all database tables exist during activation and explain the problem if they could not be created.
+* Load the checkout styles only on pages that show the checkout.
 
 = 1.0.0 =
 

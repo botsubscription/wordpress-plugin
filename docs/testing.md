@@ -254,6 +254,13 @@ upstream payment. Legacy null fingerprints reject creation replay but preserve
 owned status reads. Upgrade tests recreate the schema-3 column layout and verify
 the additive schema-4 migration preserves records without fabricating hashes.
 
+`tests/integration/schema-flow.php` refuses one table during an update and
+during activation. It checks the unrecorded version, the retry delay, the
+notice and the later repair. `tests/integration/shared-browser.php` switches
+customers on one browser after a logout and after an expired login, then
+changes the connected project. Run both after changing ownership checks,
+login, storage or permission callbacks.
+
 The PHP suite covers local API origin validation and environment gating. The
 WordPress `local-api-flow.php` test exercises both HTTP client branches with
 transport mocks, including private-IP validation, disabled redirects, and TLS
@@ -339,6 +346,9 @@ uninstall policies.
 ```sh
 tests/integration/run-wordpress.sh
 ```
+
+`WP_DEBUG` is on for the whole run. Any PHP warning, notice or deprecation from
+the web server or WP-CLI fails the suite, including during activation.
 
 Run the same suite on the current compatibility target:
 

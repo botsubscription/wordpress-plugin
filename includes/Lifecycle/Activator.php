@@ -8,6 +8,7 @@ use BotSubscription\Checkout\Compatibility;
 use BotSubscription\Checkout\Config\PluginConfiguration;
 use BotSubscription\Checkout\Storage\OptionRepository;
 use BotSubscription\Checkout\Storage\Schema;
+use RuntimeException;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -36,7 +37,18 @@ final class Activator {
 		}
 
 		( new OptionRepository() )->initialize();
-		Schema::migrate();
+
+		try {
+			Schema::migrate();
+		} catch ( RuntimeException ) {
+			deactivate_plugins( plugin_basename( BOTSUBSCRIPTION_CHECKOUT_FILE ) );
+			wp_die(
+				esc_html__( 'BotSubscription could not create its database tables. Ask your host to check that WordPress can create and change tables, then activate the plugin again.', 'botsubscription' ),
+				esc_html__( 'Plugin activation failed', 'botsubscription' ),
+				array( 'back_link' => true )
+			);
+		}
+
 		self::add_capability();
 		self::schedule_events();
 	}

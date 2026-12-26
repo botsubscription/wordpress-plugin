@@ -37,7 +37,7 @@ function harness(url = 'https://example.test/checkout', initialStorage = [], por
 		BotSubscriptionCheckoutConfig: { ...portal, restUrl: '/api', pages, messages: {
 			genericError: 'Unavailable', invalidBootstrap: 'Incomplete login settings', backTo: 'Back to %s',
 			configurationError: 'Not configured', loading: 'Loading', retryLoading: 'Retry',
-			loginRequired: 'Login required', loginWithDiscord: 'Discord', supportReference: 'Reference',
+			loginRequired: 'Login required', paymentLogin: 'Log in to check your payment', loginWithDiscord: 'Discord', supportReference: 'Reference',
 			addFunds: 'Add funds', addFundsAndSave: 'Add funds and save method', activeMembership: 'Membership already active',
 			copyReference: 'Copy reference', referenceCopied: 'Copied', checkoutIssue: 'Checkout needs attention',
 			loginCancelled: 'Login cancelled', loginExpired: 'Link expired', loginUnavailable: 'Try again later',
@@ -76,6 +76,10 @@ function harness(url = 'https://example.test/checkout', initialStorage = [], por
 
 function bootstrap() {
 	return { data: { csrf_token: 'synthetic-csrf', authentication: { authenticated: false, allowed_platforms: ['discord'], platform: null }, plans: [], merchant_accounts: [], polling_timeout_seconds: 600, active_attempt_id: null } };
+}
+
+function signedInBootstrap() {
+	return { data: { ...bootstrap().data, authentication: { authenticated: true, allowed_platforms: ['discord'], platform: 'discord' } } };
 }
 
 function section(parent, name) {
@@ -2299,11 +2303,11 @@ test('a provider return clears checkout parameters before bootstrap and waits fo
 	assert.equal(h.window.location.href, 'https://example.test/checkout?lang=en');
 	assert.equal(h.storage.size, 0);
 	const pending = { attempt_id: id, status: 'action_required', action: { type: 'redirect', url: 'https://payments.example/hosted' }, can_cancel: true, poll_after: 5 };
-	h.checkout.request = async path => path === '/bootstrap' ? bootstrap() : { data: pending };
+	h.checkout.request = async path => path === '/bootstrap' ? signedInBootstrap() : { data: pending };
 	await h.checkout.start();
 	assert.equal(h.checkout.state, machine.STATES.PENDING);
 	assert.equal(h.status.textContent, 'Checking payment');
-	assert.equal(h.content.children.some(item => item.href || item.attributes['data-checkout-cancel']), false);
+	assert.equal(h.checkout.paymentContent().children.some(item => item.href || item.attributes['data-checkout-cancel']), false);
 	assert.equal(h.storage.has('botsubscription_checkout_active_attempt'), false);
 	h.checkout.request = async () => ({ data: { attempt_id: id, status: 'completed', poll_after: null } });
 	await h.checkout.refreshAttempt(id);
@@ -2473,13 +2477,87 @@ test('top-ups, failed orders and signed-out returns never redirect to membership
 test('a delayed cancellation status still offers a way back to plans', async () => {
 	const h = harness('https://example.test/checkout?botsubscription_attempt=' + id + '&botsubscription_result=cancelled');
 	h.checkout.request = async path => {
-		if (path === '/bootstrap') { return bootstrap(); }
+		if (path === '/bootstrap') { return signedInBootstrap(); }
 		throw new Error('Timeout');
 	};
 	await h.checkout.start();
 	assert.equal(h.back.href, 'https://example.test/checkout');
 	assert.equal(h.checkout.attempt.status, 'pending');
 	h.checkout.stopPolling();
+});
+
+test('a signed-out payment return logs in first and then checks the same payment', async () => {
+	const h = harness('https://example.test/checkout?botsubscription_attempt=' + id + '&botsubscription_result=success');
+	const paths = [];
+	const destinations = [];
+	h.window.location.assign = url => destinations.push(url);
+	h.checkout.request = async path => {
+		paths.push(path);
+		return path === '/auth/login' ? { data: { authorization_url: 'https://login.example/start' } } : bootstrap();
+	};
+	await h.checkout.start();
+	assert.deepEqual(paths, ['/bootstrap']);
+	assert.equal(h.checkout.state, machine.STATES.UNAUTHENTICATED);
+	assert.equal(h.status.textContent, 'Log in to check your payment');
+	assert.equal(h.storage.size, 0);
+	await h.checkout.beginLogin('discord', node());
+	assert.equal(destinations.length, 1);
+	const stored = [...h.storage];
+
+	const cancelled = harness('https://example.test/checkout#error=cancelled', stored);
+	assert.equal(cancelled.checkout.recoveryAttemptId(), id);
+	assert.equal(cancelled.storage.size, 0);
+
+	const visit = harness('https://example.test/checkout', stored);
+	assert.equal(visit.checkout.recoveryAttemptId(), null);
+	assert.equal(visit.storage.size, 0);
+
+	const resumed = harness('https://example.test/checkout#exchange=' + 'x'.repeat(43), stored);
+	const reads = [];
+	resumed.checkout.completeLogin = async () => {};
+	resumed.checkout.request = async path => {
+		reads.push(path);
+		return path === '/bootstrap' ? signedInBootstrap()
+			: { data: { attempt_id: id, request_type: 'plan', status: 'action_required', action: { type: 'redirect', provider: 'paypal', url: 'https://payments.example/order' }, poll_after: 5 } };
+	};
+	await resumed.checkout.start();
+	assert.deepEqual(reads.slice(0, 2), ['/bootstrap', '/attempts/' + id]);
+	assert.equal(resumed.checkout.state, machine.STATES.PENDING);
+	assert.equal(resumed.status.textContent, 'Checking payment');
+	assert.equal(resumed.storage.size, 0);
+	resumed.checkout.stopPolling();
+});
+
+test('an expired login stops payment checks and keeps the payment for after login', async () => {
+	for (const state of [machine.STATES.PENDING, machine.STATES.ACTION_REQUIRED]) {
+		const h = harness();
+		h.checkout.bootstrapData = signedInBootstrap().data;
+		h.checkout.state = state;
+		h.checkout.attempt = { attempt_id: id, status: state, poll_after: 5 };
+		let reads = 0;
+		h.checkout.request = async () => {
+			reads++;
+			throw Object.assign(new Error('Please log in to continue.'), { code: 'botsubscription_checkout_authentication_required' });
+		};
+		await h.checkout.refreshAttempt(id);
+		assert.equal(reads, 1);
+		assert.equal(h.timers.size, 0);
+		assert.equal(h.checkout.attempt, null);
+		assert.equal(h.checkout.state, machine.STATES.UNAUTHENTICATED);
+		assert.equal(h.status.textContent, 'Log in to check your payment');
+		assert.equal(h.content.children[0].attributes['data-login-platform'], 'discord');
+		h.window.location.assign = () => {};
+		h.checkout.csrfToken = 'replaced-in-another-tab';
+		const tokens = [];
+		h.checkout.request = async path => {
+			tokens.push([path, h.checkout.csrfToken]);
+			return { data: path === '/auth/context' ? { csrf_token: 'current' } : { authorization_url: 'https://login.example/start' } };
+		};
+		await h.checkout.beginLogin('discord', node());
+		assert.deepEqual(tokens, [['/auth/context', 'replaced-in-another-tab'], ['/auth/login', 'current']]);
+		const resumed = harness('https://example.test/checkout#exchange=' + 'x'.repeat(43), [...h.storage]);
+		assert.equal(resumed.checkout.recoveryAttemptId(), id);
+	}
 });
 
 test('each deliberate plan submission uses a fresh key and opens the returned provider only on submit', async () => {

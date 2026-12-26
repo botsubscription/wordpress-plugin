@@ -68,8 +68,8 @@ final class CustomerSessionService {
 				throw new AuthException( 'The BotSubscription customer session changed identity.', 'AUTHENTICATION_INVALID', 401 );
 			}
 
-			$this->store_context( $session_hash, $context, $response, $token );
-			return $context;
+			// Another tab can log out while this request waits for the API.
+			return $this->store_context( $session_hash, $context, $response, $token, false ) ? $context : $this->unauthenticated_context();
 		} catch ( ApiException $exception ) {
 			if ( 401 === $exception->http_status() ) {
 				$this->sessions->delete( $session_hash );
@@ -191,9 +191,9 @@ final class CustomerSessionService {
 			$new_public_token = $this->public_session->rotate();
 			$new_hash         = $this->public_session->hash( $new_public_token );
 
-			$this->attempts->reassign_session( $old_hash, $new_hash );
+			$this->attempts->reassign_session( $old_hash, $new_hash, $context->customer_hash(), $this->options->project_id() );
 			$this->sessions->delete( $old_hash );
-			$this->store_context( $new_hash, $context, $session_response, $token );
+			$this->store_context( $new_hash, $context, $session_response, $token, true );
 			return $context;
 		} catch ( ApiException $exception ) {
 			$status = $exception->http_status();
@@ -231,6 +231,8 @@ final class CustomerSessionService {
 		$token = '';
 
 		if ( null === $row ) {
+			// A failed read also looks like a missing row.
+			$this->end_local_session( $session_hash );
 			return;
 		}
 
@@ -242,7 +244,7 @@ final class CustomerSessionService {
 				array( 'error_type' => get_class( $exception ) )
 			);
 
-			$this->sessions->delete( $session_hash );
+			$this->end_local_session( $session_hash );
 			return;
 		}
 
@@ -259,7 +261,7 @@ final class CustomerSessionService {
 			);
 
 			if ( 401 === $exception->http_status() ) {
-				$this->sessions->delete( $session_hash );
+				$this->end_local_session( $session_hash );
 				return;
 			}
 
@@ -276,7 +278,14 @@ final class CustomerSessionService {
 			$this->clear_secret( $token );
 		}
 
-		$this->sessions->delete( $session_hash );
+		$this->end_local_session( $session_hash );
+	}
+
+	/** A remaining row would keep saved payments readable in this browser, so a logout must not report success. */
+	private function end_local_session( string $session_hash ): void {
+		if ( ! $this->sessions->delete( $session_hash ) ) {
+			throw new RuntimeException( 'The local customer session could not be removed.' );
+		}
 	}
 
 	public function invalidate( string $session_hash ): void {
@@ -342,7 +351,8 @@ final class CustomerSessionService {
 		return null;
 	}
 
-	private function store_context( string $session_hash, CustomerContext $context, ApiResponse $response, string $fallback_token ): void {
+	/** Returns false when the login to renew no longer exists. Only a new login may create a row. */
+	private function store_context( string $session_hash, CustomerContext $context, ApiResponse $response, string $fallback_token, bool $new_login ): bool {
 		$data       = $response->data();
 		$expires_at = is_array( $data ) ? $this->expiry( $data['expires_at'] ?? null ) : null;
 		$token      = $context->token();
@@ -352,18 +362,21 @@ final class CustomerSessionService {
 			throw new AuthException( 'BotSubscription returned an invalid customer session.', 'INVALID_SESSION_RESPONSE', 502 );
 		}
 
-		$this->sessions->save(
-			$session_hash,
-			$this->options->project_id(),
-			$context->customer_hash(),
-			$platform,
-			$this->protector->encrypt( $token ),
-			gmdate( 'Y-m-d H:i:s', $expires_at )
-		);
+		$envelope = $this->protector->encrypt( $token );
+		$expires  = gmdate( 'Y-m-d H:i:s', $expires_at );
+		$stored   = true;
+
+		if ( $new_login ) {
+			$this->sessions->save( $session_hash, $this->options->project_id(), $context->customer_hash(), $platform, $envelope, $expires );
+		} else {
+			$stored = $this->sessions->renew( $session_hash, $envelope, $expires );
+		}
 
 		if ( ! hash_equals( $fallback_token, $token ) ) {
 			$this->clear_secret( $fallback_token );
 		}
+
+		return $stored;
 	}
 
 	/**

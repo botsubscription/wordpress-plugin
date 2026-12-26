@@ -59,9 +59,16 @@ login or purchase.
 Confirm that both a valid project UUID and an API key are saved under
 **BotSubscription > Connection**. The key is intentionally never shown
 after save. **Connected and verified** and **An API key is saved securely**
-confirm that the write-only value exists. Both fields remain locked until the
+confirm that the write-only value exists. Both fields stay read-only until the
 administrator removes any registered webhook and completes **Remove saved
 credentials** with the required acknowledgement.
+
+## Database tables could not be created or updated
+
+The database user in `wp-config.php` needs permission to create and alter
+tables. Ask your host to check it, then activate the plugin again. On a site
+where the plugin is already active, WordPress tries again every few minutes
+and the notice disappears after a successful update.
 
 ## Secret protection is unavailable
 

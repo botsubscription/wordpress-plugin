@@ -7,6 +7,8 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
 global $wpdb;
 
 update_option( 'botsubscription_checkout_api_diagnostics', array( array( 'synthetic' => true ) ), false );
+wp_schedule_single_event( time() + HOUR_IN_SECONDS, 'botsubscription_checkout_process_webhook', array( 'synthetic-event' ) );
+wp_schedule_single_event( time() + HOUR_IN_SECONDS, 'botsubscription_checkout_expire_request_payload', array( 'synthetic-attempt' ) );
 
 define( 'WP_UNINSTALL_PLUGIN', 'botsubscription/botsubscription.php' );
 require WP_PLUGIN_DIR . '/botsubscription/uninstall.php';
@@ -24,8 +26,8 @@ if ( ! is_array( $settings )
 	|| false !== wp_next_scheduled( 'botsubscription_checkout_cleanup' )
 	|| false !== wp_next_scheduled( 'botsubscription_checkout_reconcile' )
 	|| false !== wp_next_scheduled( 'botsubscription_checkout_repair_webhook' )
-	|| false !== wp_next_scheduled( 'botsubscription_checkout_process_webhook' )
-	|| false !== wp_next_scheduled( 'botsubscription_checkout_expire_request_payload' )
+	|| false !== wp_next_scheduled( 'botsubscription_checkout_process_webhook', array( 'synthetic-event' ) )
+	|| false !== wp_next_scheduled( 'botsubscription_checkout_expire_request_payload', array( 'synthetic-attempt' ) )
 ) {
 	fwrite( STDERR, 'Default uninstall policy did not preserve plugin data.' . PHP_EOL );
 	exit( 1 );

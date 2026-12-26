@@ -9,11 +9,11 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 $botsubscription_checkout_option_name = 'botsubscription_checkout_settings';
 $botsubscription_checkout_settings    = get_option( $botsubscription_checkout_option_name, array() );
 
-wp_clear_scheduled_hook( 'botsubscription_checkout_cleanup' );
-wp_clear_scheduled_hook( 'botsubscription_checkout_reconcile' );
-wp_clear_scheduled_hook( 'botsubscription_checkout_repair_webhook' );
-wp_clear_scheduled_hook( 'botsubscription_checkout_process_webhook' );
-wp_clear_scheduled_hook( 'botsubscription_checkout_expire_request_payload' );
+wp_unschedule_hook( 'botsubscription_checkout_cleanup' );
+wp_unschedule_hook( 'botsubscription_checkout_reconcile' );
+wp_unschedule_hook( 'botsubscription_checkout_repair_webhook' );
+wp_unschedule_hook( 'botsubscription_checkout_process_webhook' );
+wp_unschedule_hook( 'botsubscription_checkout_expire_request_payload' );
 
 foreach ( array_keys( wp_roles()->roles ) as $botsubscription_checkout_role_name ) {
 	$botsubscription_checkout_role = get_role( $botsubscription_checkout_role_name );
@@ -41,6 +41,7 @@ delete_option( 'botsubscription_checkout_origin_lock' );
 delete_transient( 'botsubscription_checkout_origin_status' );
 delete_transient( 'botsubscription_checkout_api_origin' );
 delete_option( 'botsubscription_checkout_schema_version' );
+delete_transient( 'botsubscription_checkout_schema_retry' );
 delete_transient( 'botsubscription_checkout_login_rejection' );
 delete_transient( 'botsubscription_checkout_storefront' );
 

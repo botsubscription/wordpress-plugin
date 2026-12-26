@@ -12,8 +12,9 @@ The callback exchange key is removed from the URL fragment immediately and
 submitted once through a same-origin WordPress route. A timeout or server error
 requires a fresh login; the one-time key is never replayed. WordPress encrypts
 the resulting customer JWT and rolls it from the authoritative session read.
-Logout attempts upstream revocation and always removes the local encrypted
-session.
+Logout revokes the login with BotSubscription and then removes the local
+encrypted session. If BotSubscription cannot confirm the revocation, the
+session stays so the visitor can try again.
 
 Each logical submission has one UUID idempotency key. WordPress creates its
 local operational attempt before calling BotSubscription. A duplicate browser
@@ -25,6 +26,13 @@ customer session and binds attempt recovery to the browser that created it. The
 attempt table stores only a one-way session hash and keyed customer hash.
 Opening checkout shows the plans. Provider returns and explicit status links
 select an attempt for that browser. Balance checks for open top-ups separately.
+
+Reading a payment requires the browser session, the signed-in customer who
+started it and the project it was created in. The browser cookie outlives a
+login, so it never proves ownership alone. A new login carries over only that
+customer's own attempts. Payments of another customer or of a previously
+connected project stay hidden until retention removes them.
+
 Public mutations
 also require a same-origin request and a session-derived CSRF value. Payment
 creation uses the decrypted customer JWT only for the duration of the upstream
@@ -45,6 +53,8 @@ Polling uses increasing delays with jitter. WordPress returns the remaining
 wait until its next read. **Check payment status** can request a fresh read of
 an existing payment once every five seconds per browser session. Automatic
 checks do not restart that cooldown. Both respect upstream retry hints.
+Scheduled reconciliation reads only attempts and events of the connected
+project.
 
 When checkout creation times out before an upstream ID is known, WordPress keeps
 the exact request encrypted and replays it with the same idempotency key. After
