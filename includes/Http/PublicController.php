@@ -553,6 +553,9 @@ final class PublicController {
 		} catch ( ApiException $exception ) {
 			if ( $reading_profile && 401 === $exception->http_status() ) {
 				$this->auth->invalidate( $hash );
+				if ( ! $updating ) {
+					return $this->error( 'AUTHENTICATION_REQUIRED', 401, $exception->retry_after_seconds(), $exception->request_id() );
+				}
 			}
 			$status = $exception->http_status();
 			if ( $status < 400 || $status > 599 ) {

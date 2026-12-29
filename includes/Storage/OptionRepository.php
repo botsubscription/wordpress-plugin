@@ -129,6 +129,7 @@ final class OptionRepository {
 			'last_health_check_environment'            => '',
 			'last_webhook_at'                          => '',
 			'last_webhook_registration_at'             => '',
+			'webhook_retry_after'                      => 0,
 			'last_webhook_registration_code'           => '',
 			'last_webhook_registration_http_status'    => 0,
 			'last_webhook_registration_request_id'     => '',

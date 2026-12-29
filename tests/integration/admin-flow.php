@@ -721,7 +721,10 @@ if ( 'verify_saved' === $operation ) {
 			$_POST['checkout_page_id'] = (string) $page;
 		}
 		if ( null !== $snapshot ) {
-			$_POST['checkout_snapshot'] = $snapshot;
+			$_POST[ $section . '_snapshot' ] = $snapshot;
+			if ( 'data' === $section ) {
+				$_POST['delete_on_uninstall'] = '1';
+			}
 		}
 		$_REQUEST['_wpnonce'] = wp_create_nonce( $action . '_' . $nonce_section );
 		try {
@@ -735,6 +738,7 @@ if ( 'verify_saved' === $operation ) {
 	$options      = new OptionRepository();
 	$assert( 'repair_denied' === $save_section( 'data', 'checkout' ) && $settings === $options->all(), 'a checkout nonce allowed a data settings change' );
 	$options->save( array_merge( $settings, array( 'delete_on_uninstall' => true ) ) );
+	preg_match( '/name="data_snapshot" value="([a-f0-9]+)"/', $render_admin( 'data' ), $data_snapshot );
 	$refuse = static fn( $value, $old ) => $old;
 	add_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse, 10, 2 );
 	$assert( AdminPage::url( 'data', 'settings_not_saved' ) === $save_section( 'data', 'data' ) && $options->delete_on_uninstall(), 'a refused deletion opt-out reports the failure' );
@@ -743,6 +747,7 @@ if ( 'verify_saved' === $operation ) {
 	$assert( AdminPage::url( 'data', 'saved' ) === $save_section( 'data', 'data' ), 'data settings did not return to the correct page' );
 	$assert( AdminPage::url( 'data', 'saved' ) === $save_section( 'data', 'data' ) && ! $options->delete_on_uninstall(), 'an unchanged save succeeds' );
 	$after_data = $options->all();
+	$assert( AdminPage::url( 'data', 'data_settings_changed' ) === $save_section( 'data', 'data', null, $data_snapshot[1] ) && ! $options->delete_on_uninstall(), 'a stale data form cannot restore deletion on uninstall' );
 	$assert( 19 === $after_data['attempt_retention_days'] && $after_data['hide_coupon_field'] && $settings['project_id'] === $after_data['project_id'], 'data settings affected the checkout or connection' );
 	$draft = wp_insert_post(
 		array(
@@ -756,6 +761,15 @@ if ( 'verify_saved' === $operation ) {
 	$assert( AdminPage::url( 'checkout', 'saved' ) === $save_section( 'checkout', 'checkout' ), 'checkout settings did not return to the correct page' );
 	$after_checkout = $options->all();
 	$assert( $draft === $after_checkout['checkout_page_id'], 'omitting the selection cleared a draft' );
+	$_REQUEST['_wpnonce'] = wp_create_nonce( ConnectionController::PREPARE_DESIGN_ACTION );
+	$_GET['page_id']      = (string) ( $draft + 1 );
+	try {
+		do_action( 'admin_post_' . ConnectionController::PREPARE_DESIGN_ACTION );
+		$fail( 'stale design link did not stop' );
+	} catch ( RuntimeException $exception ) {
+		$assert( AdminPage::url( 'checkout', 'checkout_settings_changed' ) === $exception->getMessage() && '' === get_post_field( 'post_content', $draft ), 'a stale design link cannot change the newly assigned checkout' );
+	}
+	unset( $_GET['page_id'] );
 	$no_link   = static fn() => '';
 	add_filter( 'get_edit_post_link', $no_link );
 	$no_editor = $render_admin( 'checkout' );
@@ -800,6 +814,28 @@ if ( 'verify_saved' === $operation ) {
 	$after_checkout['checkout_page_id'] = 0;
 	$options->save( $after_checkout );
 	$assert( ! str_contains( $render_admin( 'checkout' ), '<option value="' . $draft . '"' ), 'an assigned account page was offered for checkout' );
+	$release = $render_admin( 'pages' );
+	$assert( str_contains( $release, 'name="account_pages[billing]"' ) && ! str_contains( $release, 'name="publish_missing"' ), 'a page can be released without a published checkout' );
+	preg_match( '/name="page_snapshot" value="([a-f0-9]+)"/', $release, $snapshot );
+	$action               = 'botsubscription_checkout_account_pages';
+	$_REQUEST['_wpnonce'] = wp_create_nonce( $action );
+	foreach ( array( 'invalid_page', 'invalid_account_pages', 'account_pages_released' ) as $expected ) {
+		$_POST = array(
+			'page_snapshot' => $snapshot[1],
+			'account_pages' => array( 'billing' => 0 ),
+		);
+		if ( 'invalid_page' === $expected ) {
+			$_POST['publish_missing'] = 1;
+		} elseif ( 'invalid_account_pages' === $expected ) {
+			$_POST['account_pages']['documents'] = $draft;
+		}
+		try {
+			do_action( 'admin_post_' . $action );
+		} catch ( RuntimeException $exception ) {
+			$assert( AdminPage::url( 'pages', $expected ) === $exception->getMessage(), 'without checkout only releasing assignments is allowed' );
+		}
+	}
+	$assert( str_contains( $render_admin( 'checkout' ), '<option value="' . $draft . '"' ), 'a released page is available for checkout' );
 	wp_delete_post( $draft, true );
 	$broken            = $settings;
 	$broken['api_key'] = 'unreadable';
@@ -869,6 +905,11 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	$assert( 503 === (int) $settings['last_webhook_registration_http_status'], 'failed automatic webhook registration did not retain its HTTP status' );
 	$assert( '' !== (string) $settings['last_webhook_registration_request_id'], 'failed automatic webhook registration did not retain its request ID' );
 	$assert( wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ) >= strtotime( $settings['last_webhook_registration_at'] ) + 3600, 'first registration failure respects the service retry delay' );
+	wp_clear_scheduled_hook( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
+	$settings['last_webhook_registration_at'] = gmdate( 'c', time() - 901 );
+	( new OptionRepository() )->save( $settings );
+	do_action( 'botsubscription_checkout_webhook_registration_failed', null );
+	$assert( wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ) >= strtotime( $settings['last_webhook_registration_at'] ) + 3600, 'a lost repair schedule retains the service delay' );
 	$_GET['botsubscription_status'] = 'connection_saved_webhook_failed';
 	$markup                         = $render_admin();
 	$assert( str_contains( $markup, 'webhook registration failed' ), 'automatic webhook failure guidance is missing' );
@@ -878,7 +919,7 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	$assert( 1 === substr_count( $markup, 'Critical readiness problem' ), 'critical webhook notice must not be duplicated in its section' );
 	$assert( str_contains( $markup, AdminPage::url( 'health' ) ), 'critical notices must link to recovery details' );
 
-	$settings['last_webhook_registration_at'] = gmdate( 'c', time() - PluginConfiguration::WEBHOOK_REPAIR_INTERVAL - 1 );
+	$settings['last_webhook_registration_at'] = gmdate( 'c', time() - 3601 );
 	( new OptionRepository() )->save( $settings );
 	$limit   = static function () use ( $response ): array {
 		$failure                           = $response( 429, array( 'code' => 429 ) );
@@ -1327,6 +1368,10 @@ if ( ! isset( $actions[ $operation ] ) ) {
 $action               = $actions[ $operation ];
 $_REQUEST['_wpnonce'] = wp_create_nonce( $action );
 $_POST['_wpnonce']    = $_REQUEST['_wpnonce'];
+
+if ( 'prepare_design' === $operation ) {
+	$_GET['page_id'] = (string) ( new OptionRepository() )->all()['checkout_page_id'];
+}
 
 if ( 'change_project' === $operation ) {
 	$settings = ( new OptionRepository() )->all();

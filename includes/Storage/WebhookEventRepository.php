@@ -80,8 +80,9 @@ final class WebhookEventRepository {
 
 	/**
 	 * @param array<string, int|string|null> $fields Fields to update.
+	 * @param array<string,mixed>|null       $expected Snapshot before a failed delivery check.
 	 */
-	public function update( string $event_id, array $fields ): void {
+	public function update( string $event_id, array $fields, ?array $expected = null ): bool {
 		global $wpdb;
 
 		$allowed = array(
@@ -102,21 +103,28 @@ final class WebhookEventRepository {
 		}
 
 		if ( array() === $data ) {
-			return;
+			return false;
 		}
 
+		$where = array( 'event_id' => $event_id );
+		if ( null !== $expected ) {
+			$where['status']          = $expected['status'];
+			$where['attempt_count']   = $expected['attempt_count'];
+			$where['next_attempt_at'] = $expected['next_attempt_at'];
+		}
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Persist worker progress on the event record before the next retry.
 		$result = $wpdb->update(
 			Schema::events_table(),
 			$data,
-			array( 'event_id' => $event_id ),
+			$where,
 			$formats,
-			array( '%s' )
+			'%s'
 		);
 
 		if ( false === $result ) {
 			throw new RuntimeException( 'The webhook event could not be updated.' );
 		}
+		return $result > 0;
 	}
 
 	/**

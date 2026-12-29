@@ -111,18 +111,25 @@ final class PortalPages {
 			if ( isset( $ids[ $slug ] ) ) {
 				continue;
 			}
-			$id = wp_insert_post(
-				wp_slash(
-					array(
-						'post_title'   => $label,
-						'post_name'    => $slug,
-						'post_type'    => 'page',
-						'post_status'  => 'publish',
-						'post_content' => $content,
-					)
-				),
-				true
+			$page = array(
+				'post_title'   => $label,
+				'post_name'    => $slug,
+				'post_type'    => 'page',
+				'post_status'  => 'publish',
+				'post_content' => $content,
 			);
+			// Classic menus can permanently add every new top-level page on publication.
+			$priority = has_action( 'transition_post_status', '_wp_auto_add_pages_to_menu' );
+			if ( false !== $priority ) {
+				remove_action( 'transition_post_status', '_wp_auto_add_pages_to_menu', $priority );
+			}
+			try {
+				$id = wp_insert_post( wp_slash( $page ), true );
+			} finally {
+				if ( false !== $priority ) {
+					add_action( 'transition_post_status', '_wp_auto_add_pages_to_menu', $priority, 3 );
+				}
+			}
 			if ( is_wp_error( $id ) || ! $id ) {
 				return false;
 			}

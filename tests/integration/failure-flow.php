@@ -742,6 +742,10 @@ $wpdb->update(
 	array( '%s' ),
 	array( '%s' )
 );
+$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() + HOUR_IN_SECONDS ) ), array( 'attempt_id' => $mismatch_row['attempt_id'] ) );
+$before         = $create_calls;
+$expired_status = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $mismatch_row['attempt_id'] ) );
+$assert( 200 === $expired_status->get_status() && $before === $create_calls && 'MANUAL_RECONCILIATION_REQUIRED' === $expired_status->get_data()['data']['last_error_code'], 'local expiry precedes upstream backoff without another payment request' );
 do_action( PluginConfiguration::EXPIRE_REQUEST_HOOK, $mismatch_row['attempt_id'] );
 $expired_recovery_row = $wpdb->get_row(
 	$wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $mismatch_row['attempt_id'] ),

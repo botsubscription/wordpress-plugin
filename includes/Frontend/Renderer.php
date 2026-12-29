@@ -360,6 +360,7 @@ final class Renderer {
 				/* translators: %s: Payment method expiry month and year. */
 				'methodExpiry'         => __( 'Expires %s', 'botsubscription' ),
 				'noMethods'            => __( 'You haven’t saved any payment methods yet.', 'botsubscription' ),
+				'methodRemoved'        => __( 'Payment method removed.', 'botsubscription' ),
 				'methodsUncertain'     => __( 'We couldn’t confirm the change. Refresh the list before trying again.', 'botsubscription' ),
 				'loading'              => __( 'Loading checkout…', 'botsubscription' ),
 				'checkoutTitle'        => __( 'Checkout', 'botsubscription' ),

@@ -101,6 +101,7 @@ final class WebhookRegistrationService {
 		$this->clear_secret( $secret );
 		$fields['webhook_id']                            = $webhook_id;
 		$fields['webhook_auto_repair']                   = true;
+		$fields['webhook_retry_after']                   = 0;
 		$fields['last_webhook_at']                       = '';
 		$fields['last_webhook_registration_at']          = gmdate( 'c' );
 		$fields['last_webhook_registration_code']        = 'OK';
@@ -119,18 +120,16 @@ final class WebhookRegistrationService {
 	}
 
 	public function should_auto_repair(): bool {
-		$settings = $this->options->all();
-
-		if ( ! $this->is_auto_repair_eligible( $settings ) ) {
-			return false;
-		}
-
-		$last_attempt = strtotime( (string) $settings['last_webhook_registration_at'] );
-
-		return false === $last_attempt || $last_attempt <= time() - PluginConfiguration::WEBHOOK_REPAIR_INTERVAL;
+		$deadline = $this->repair_deadline();
+		return null !== $deadline && $deadline <= time();
 	}
 
 	public function auto_repair_at(): ?int {
+		$deadline = $this->repair_deadline();
+		return null === $deadline ? null : max( time() + 60, $deadline );
+	}
+
+	private function repair_deadline(): ?int {
 		$settings = $this->options->all();
 
 		if ( ! $this->is_auto_repair_eligible( $settings ) ) {
@@ -139,9 +138,7 @@ final class WebhookRegistrationService {
 
 		$last_attempt = strtotime( (string) $settings['last_webhook_registration_at'] );
 
-		return false === $last_attempt
-			? time() + 60
-			: max( time() + 60, $last_attempt + PluginConfiguration::WEBHOOK_REPAIR_INTERVAL );
+		return false === $last_attempt ? 0 : $last_attempt + max( PluginConfiguration::WEBHOOK_REPAIR_INTERVAL, (int) $settings['webhook_retry_after'] );
 	}
 
 	public function set_auto_repair( bool $enabled ): void {
@@ -200,6 +197,7 @@ final class WebhookRegistrationService {
 	private function record_failure( array $settings, string $code, int $http_status = 0, string $request_id = '', ?int $retry_after = null ): void {
 		$fields = array(
 			'webhook_auto_repair'                   => true,
+			'webhook_retry_after'                   => min( HOUR_IN_SECONDS, max( 0, $retry_after ?? 0 ) ),
 			'last_webhook_registration_at'          => gmdate( 'c' ),
 			'last_webhook_registration_code'        => strtoupper( substr( sanitize_key( $code ), 0, 64 ) ),
 			'last_webhook_registration_http_status' => max( 0, min( 599, $http_status ) ),

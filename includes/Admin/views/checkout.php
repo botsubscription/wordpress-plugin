@@ -95,7 +95,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 			<p><strong><?php esc_html_e( 'The checkout is currently injected automatically, so it is not visible as an editable block in the page editor.', 'botsubscription' ); ?></strong></p>
 			<p><?php esc_html_e( 'Use the action below to append one BotSubscription Checkout block without replacing the page’s existing content, then open it in the WordPress block editor.', 'botsubscription' ); ?></p>
 		</div>
-		<p><a class="button button-primary" href="<?php echo esc_url( wp_nonce_url( add_query_arg( 'action', ConnectionController::PREPARE_DESIGN_ACTION, admin_url( 'admin-post.php' ) ), ConnectionController::PREPARE_DESIGN_ACTION ) ); ?>"><?php esc_html_e( 'Add editable checkout block and open editor', 'botsubscription' ); ?></a></p>
+		<?php
+		$botsubscription_checkout_design_url = add_query_arg(
+			array(
+				'action'  => ConnectionController::PREPARE_DESIGN_ACTION,
+				'page_id' => $page_id,
+			),
+			admin_url( 'admin-post.php' )
+		);
+		?>
+		<p><a class="button button-primary" href="<?php echo esc_url( wp_nonce_url( $botsubscription_checkout_design_url, ConnectionController::PREPARE_DESIGN_ACTION ) ); ?>"><?php esc_html_e( 'Add editable checkout block and open editor', 'botsubscription' ); ?></a></p>
 	<?php endif; ?>
 	<details>
 		<summary><?php esc_html_e( 'Designer and developer extension points', 'botsubscription' ); ?></summary>

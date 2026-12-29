@@ -764,8 +764,8 @@ test('account history preserves leading-zero decimals and permits returning from
 	assert.equal(h.pageButton('previous').disabled, true);
 });
 
-async function fundingHarness(provider = 'stripe', requirements = { email_required: false, settlement_currencies: null }, accounts) {
-	const h = formHarness(accounts || [{ id, provider, label: 'Test payment option', supported_networks: provider === 'nowpayments' ? ['TRC20'] : [] }], false, 'balance');
+async function fundingHarness(provider = 'stripe', requirements = { email_required: false, settlement_currencies: null }, accounts, captureMethods = false) {
+	const h = formHarness(accounts || [{ id, provider, label: 'Test payment option', supported_networks: provider === 'nowpayments' ? ['TRC20'] : [] }], false, 'balance', captureMethods);
 	const panel = h.content.children.find(item => item.attributes['data-account-details']);
 	const result = panel.children.find(item => item.attributes.role === 'status');
 	const pending = h.ready;
@@ -1863,11 +1863,11 @@ test('login restores only a recognized page and account links bypass unrelated s
 	assert.equal(returned.window.location.href, 'https://example.test/checkout?bs_page=payment-methods');
 });
 
-async function managerHarness() {
+async function managerHarness(methods = [{ id, merchant_account_id: id, label: 'Test method', usable: true }]) {
 	const h = formHarness([{ id, provider: 'paypal', supports_setup: true }, { id: 'other', provider: 'paystack' }], false, 'payment-methods', true);
 	assert.equal(h.requests.length, 1);
 	assert.deepEqual(JSON.parse(h.requests[0].options.body), { operation: 'list' });
-	h.requests[0].resolve({ data: { methods: [{ id, merchant_account_id: id, label: 'Test method', usable: true }] } });
+	h.requests[0].resolve({ data: { methods } });
 	await new Promise(setImmediate);
 	h.manager = section(h.content, 'payment-methods');
 	h.list = h.manager.querySelector('ul');
@@ -1981,6 +1981,47 @@ test('definitive setup refusals preserve the saved list and removal needs an aff
 	h.requests[3].resolve({ data: { methods: [] } });
 	await listing;
 	assert.equal(h.list.children.length, 0);
+});
+
+test('removing a saved method announces success without interrupting unrelated work', async () => {
+	const method = { id, merchant_account_id: id, label: 'Test method', usable: true };
+	for (const last of [false, true]) {
+		const h = await managerHarness(last ? [method] : [method, { ...method, id: '40000000-0000-4000-8000-000000000002' }]);
+		h.window.BotSubscriptionCheckoutConfig.messages.methodRemoved = 'Removed.';
+		h.window.BotSubscriptionCheckoutConfig.messages.noMethods = 'None left.';
+		h.manager.contains = () => false;
+		h.list.children[0].children[2].click();
+		if (last) { h.context.document.activeElement = node('input'); }
+		h.requests[1].resolve({ data: { removed: true } });
+		await new Promise(setImmediate);
+		const status = section(h.manager, 'methods-status');
+		assert.equal(status.textContent, last ? 'Removed. None left.' : 'Removed.');
+		assert.equal(!!status.focused, !last);
+		assert.equal(h.list.children.length, last ? 0 : 1);
+	}
+});
+
+test('a method list discarded during submission can be refreshed after a definitive rejection', async () => {
+	for (const balance of [false, true]) {
+		const h = balance ? await fundingHarness('stripe', undefined, undefined, true) : formHarness([{ id, provider: 'paypal' }], false, '', true);
+		if (balance) { h.fundingInput('amount').value = '10'; }
+		else {
+			h.requests[0].resolve({ data: { email_required: false, settlement_currencies: null } });
+			await new Promise(setImmediate);
+			h.form.reportValidity = () => true;
+			h.context.FormData = class { entries() { return [['plan_id', 'plan']]; } };
+		}
+		const refresh = balance ? h.fundingForm.children.find(x => x.attributes['data-funding-methods']) : section(section(h.form, 'payment'), 'refresh');
+		const pending = balance ? h.fundingForm.submit({ preventDefault() {} }) : h.checkout.submit({ preventDefault() {}, currentTarget: h.form });
+		h.requests.find(x => x.path === '/payment-methods').resolve({ data: { methods: [] } });
+		await new Promise(setImmediate);
+		assert.equal(refresh.disabled, true);
+		h.requests.at(-1).reject(Object.assign(new Error('Invalid'), { code: balance ? 'botsubscription_checkout_invalid_topup_amount' : 'botsubscription_checkout_invalid_coupon_code', status: 422 }));
+		await pending;
+		assert.ok(!refresh.hidden && !refresh.disabled);
+		refresh.click();
+		assert.equal(h.requests.filter(x => x.path === '/payment-methods').length, 2);
+	}
 });
 
 test('an automatic method read cannot replace a frozen submission or allow an invalid list', async () => {
@@ -2120,6 +2161,18 @@ test('changing merchant honors a requirements rate limit but allows switching af
 		}
 		assert.equal(h.requests.length, 2);
 	}
+});
+
+test('a late requirements rate limit applies across payment options without changing the new selection', async () => {
+	const h = formHarness();
+	chooseMerchant(h.form, 'card');
+	h.requests[0].reject(Object.assign(new Error('Wait'), { status: 429, retryAfter: 30 }));
+	h.requests[1].resolve({ data: { email_required: false, settlement_currencies: null } });
+	await new Promise(setImmediate);
+	assert.equal(h.form.requirementsReady, true);
+	chooseMerchant(h.form, 'crypto');
+	assert.equal(h.requests.length, 2);
+	assert.equal(h.form.requirementsReady, false);
 });
 
 test('a withdrawn settlement currency refreshes options before enabling another hosted submission', async () => {
@@ -2551,13 +2604,16 @@ test('signed-out completion leads back to the configured login without another p
 	assert.equal(h.content.children[0].attributes['data-login-platform'], 'discord');
 });
 
-test('a failed QR image leaves selectable payment instructions', () => {
+test('QR-only payment text stays selectable even if the image fails', () => {
 	const h = harness();
 	h.checkout.renderAction({ type: 'crypto', qr_code: { image_url: 'https://example.org/qr', data: 'payment-text' } });
 	const panel = h.content.children[0];
 	const image = panel.children.find(child => child.src);
+	const details = section(panel, 'instructions');
+	assert.equal(section(details, 'transfer').children[1].textContent, 'payment-text');
 	image.error();
 	assert.equal(image.hidden, true);
+	assert.equal(details.children.length, 1);
 	assert.equal(section(section(panel, 'instructions'), 'transfer').children[1].textContent, 'payment-text');
 });
 
@@ -2638,21 +2694,21 @@ test('conflicting creation offers owned status recovery without creating another
 });
 
 test('a rejected saved-method charge says so, but an earlier started payment does not claim a failed charge', async () => {
-	for (const scenario of ['rejected', 'conflict']) {
+	for (const scenario of ['rejected', 'conflict', 'invalid_coupon_code', 'coupon_not_applicable']) {
 		const h = harness();
 		h.window.BotSubscriptionCheckoutConfig.messages.savedChargeFailed = 'Saved method not charged.';
 		h.checkout.state = machine.STATES.READY;
 		h.context.FormData = class { entries() { return [['plan_id', 'plan'], ['payment_method_id', id]][Symbol.iterator](); } };
 		const submit = node();
 		const form = Object.assign(node(), { reportValidity: () => true, querySelector: () => submit });
-		const failure = scenario === 'rejected'
+		const failure = scenario.includes('coupon') ? Object.assign(new Error('Check coupon'), { code: 'botsubscription_checkout_' + scenario, status: 422 }) : scenario === 'rejected'
 			? Object.assign(new Error('Declined'), { code: 'botsubscription_checkout_payment_method_invalid', status: 422 })
 			: Object.assign(new Error('Already started'), { code: 'botsubscription_checkout_idempotency_conflict', status: 409, attemptId: id });
 		h.checkout.request = async () => { throw failure; };
 		h.checkout.refreshAttempt = () => {};
 		await h.checkout.submit({ preventDefault() {}, currentTarget: form });
 		const notice = h.status.children[0];
-		assert.equal(notice.children[1].textContent, scenario === 'rejected' ? 'Saved method not charged. Declined' : 'Already started');
+		assert.equal(notice.children[1].textContent, scenario === 'rejected' ? 'Saved method not charged. Declined' : failure.message);
 	}
 });
 
@@ -3313,6 +3369,23 @@ test('a hosted payment shows the plan and provider without implying the current 
 	h.checkout.renderAttempt();
 	assert.equal(panel.attributes['data-payment-action'], '');
 	h.checkout.stopPolling();
+});
+
+test('automatic pending checks restore the status button and respect focus outside checkout', async () => {
+	const h = harness();
+	h.checkout.bootstrapData = signedInBootstrap().data;
+	h.checkout.state = machine.STATES.PENDING;
+	h.checkout.attempt = { attempt_id: id, request_type: 'plan', status: 'pending', action: { type: 'none' }, poll_after: 5 };
+	h.checkout.renderAttempt();
+	h.context.document.activeElement = h.checkout.refreshButton;
+	h.checkout.request = async () => ({ data: { ...h.checkout.attempt } });
+	await h.checkout.refreshAttempt(id);
+	assert.equal(h.checkout.refreshButton.focused, true);
+	h.context.document.activeElement = node('input');
+	h.checkout.request = async () => ({ data: { ...h.checkout.attempt, status: 'failed', poll_after: null } });
+	await h.checkout.refreshAttempt(id);
+	assert.equal(h.checkout.state, machine.STATES.FAILED);
+	assert.ok(!h.status.focused);
 });
 
 test('checkout conflicts release the rejected key and link to the relevant page', async () => {

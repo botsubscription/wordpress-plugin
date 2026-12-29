@@ -7,7 +7,8 @@ payment providers, and actual retention settings.
 WordPress first coordinates the project's Discord or Telegram login. The
 browser callback supplies a one-time exchange key, which is cleared from the
 URL immediately and submitted only to a same-origin WordPress route. WordPress
-forwards it once to BotSubscription and stores the resulting customer JWT in an
+forwards it once to BotSubscription with the site origin and browser user
+agent. It stores the resulting customer JWT in an
 authenticated-encryption envelope. The JWT never enters page markup,
 JavaScript storage, analytics, diagnostics, or public REST responses.
 The signed-in menu uses the session display name or username when provided.

@@ -97,6 +97,7 @@ $wp_filter['admin_init'] = $admin_init;
 set_current_screen( 'front' );
 $policy = wp_json_encode( ( new ReflectionProperty( WP_Privacy_Policy_Content::class, 'policy_content' ) )->getValue() );
 $assert( str_contains( $policy, 'billing profile from BotSubscription' ) && str_contains( $policy, 'cryptocurrency payment address' ), 'privacy policy explains billing and hosted QR images' );
+$assert( str_contains( $policy, 'one-time exchange key, site origin and browser user agent' ) && str_contains( $policy, 'billing email when required by the payment option' ), 'privacy policy explains sign-in data and provider email requirements' );
 
 $assert( false !== wp_next_scheduled( 'botsubscription_checkout_cleanup' ), 'cleanup scheduled' );
 $assert( false !== wp_next_scheduled( 'botsubscription_checkout_reconcile' ), 'reconciliation scheduled' );

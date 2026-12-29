@@ -66,6 +66,7 @@ $stop = static function ( string $url ): never {
 };
 add_filter( 'wp_redirect', $stop, -100 );
 $_REQUEST['_wpnonce'] = wp_create_nonce( ConnectionController::PREPARE_DESIGN_ACTION );
+$_GET['page_id']      = (string) $page;
 try {
 	do_action( 'admin_post_' . ConnectionController::PREPARE_DESIGN_ACTION );
 } catch ( RuntimeException $exception ) {

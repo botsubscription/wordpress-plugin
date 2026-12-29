@@ -1102,14 +1102,15 @@
 					throw new Error(config.messages.reqUnavailable);
 				}
 			} catch (error) {
-				if (formGeneration !== this.viewGeneration || version !== requirementsVersion || form.isConnected === false) { return; }
+				if (formGeneration !== this.viewGeneration || form.isConnected === false) { return; }
+				var delay = Number.isFinite(error.retryAfter) && error.retryAfter > 0 ? Math.min(error.retryAfter, 3600) * 1000 : 0;
+				if (error.status === 429 && delay) { requirementsRetryAt = Math.max(requirementsRetryAt, Date.now() + delay); }
+				if (version !== requirementsVersion) { return; }
 				if (!form.pendingPayment && this.state !== machine.STATES.SUBMITTING && this.handlePaymentAccessError(error)) { return; }
 				showIssue(this.statusNode, config.messages.checkoutIssue, error.message || config.messages.reqUnavailable, error);
 				retryRequirements.hidden = false;
-				retryRequirements.disabled = Number.isFinite(error.retryAfter) && error.retryAfter > 0;
-				if (retryRequirements.disabled) {
-					var delay = Math.min(error.retryAfter, 3600) * 1000;
-					if (error.status === 429) { requirementsRetryAt = Date.now() + delay; }
+				retryRequirements.disabled = delay > 0;
+				if (delay) {
 					this.retryTimer = window.setTimeout(function () { retryRequirements.disabled = false; }, delay);
 					this.monitorRemoval();
 				}
@@ -1807,7 +1808,7 @@
 			var retryAt = 0;
 			var methods = [];
 			var methodsBusy = false;
-			var methodsControl = this.readControl(loadMethods);
+			var methodsControl = this.readControl(loadMethods, function () { return frozenBody; });
 			var replaceMethods = function () {
 				method.wrapper.hidden = !this.methodOptions(method.select, methods, merchant.selected());
 				method.select.value = '';
@@ -1907,12 +1908,12 @@
 					if (!initial) { ready = false; retry.hidden = false; }
 					methodStatus.textContent = config.messages.methodsUnavailable;
 				} finally {
+					methodsBusy = false;
+					methodsControl.end();
 					if (generation === this.viewGeneration && !frozenBody) {
 						var previous = method.select.value;
 						method.wrapper.hidden = !this.methodOptions(method.select, methods, merchant.selected());
-						methodsBusy = false;
 						merchant.field.disabled = method.select.disabled = false;
-						methodsControl.end();
 						if (queuedRequirements && !loadingRequirements && document.documentElement.contains(form)) { loadRequirements(); }
 						if (previous && !method.select.value) {
 							ready = false;
@@ -1986,7 +1987,8 @@
 					if (priorKey || rejectedMethod || rejectedOptions || rejectedConfiguration(error) || error.code === 'botsubscription_checkout_invalid_topup_amount' || error.code === 'botsubscription_checkout_invalid_save_consent') {
 						if (priorKey || rejectedMethod || rejectedOptions || rejectedConfiguration(error)) { clearTopupKey(candidate.idempotency_key); }
 						frozenBody = null;
-						[amount, merchant.field, method.select, loadMethods, retry, submit].forEach(function (input) { input.disabled = false; });
+						[amount, merchant.field, method.select, retry, submit].forEach(function (input) { input.disabled = false; });
+						methodsControl.update();
 						consent.disabled = consentField.hidden;
 						currency.select.disabled = currency.wrapper.hidden && unit.hidden;
 						network.select.disabled = network.wrapper.hidden;
@@ -2239,7 +2241,8 @@
 		payment.append(choice.wrapper, status, refresh);
 		var methods = [];
 		var generation = this.viewGeneration;
-		var control = this.readControl(refresh);
+		var control = this.readControl(refresh, function () { return form.pendingPayment; });
+		form.updateMethodButton = control.update;
 		form.updateSavedMethods = function () {
 			choice.wrapper.hidden = !this.methodOptions(choice.select, methods, selectedMerchant());
 		}.bind(this);
@@ -2258,7 +2261,10 @@
 				control.defer(error);
 				status.textContent = config.messages.methodsUnavailable;
 				refresh.hidden = false;
-			} finally { control.end(); }
+			} finally {
+				if (form.pendingPayment) { refresh.hidden = false; }
+				control.end();
+			}
 		}.bind(this);
 		refresh.addEventListener('click', form.loadSavedMethods);
 	};
@@ -2349,6 +2355,13 @@
 				} else { methods = result; }
 				draw();
 				status.textContent = methods.length ? '' : config.messages.noMethods;
+				if (operation === 'remove') {
+					status.textContent = config.messages.methodRemoved + (methods.length ? '' : ' ' + config.messages.noMethods);
+					if (!document.activeElement || document.activeElement === document.body || panel.contains(document.activeElement)) {
+						status.setAttribute('tabindex', '-1');
+						status.focus();
+					}
+				}
 				if (methodReturn === 'success') { status.textContent = config.messages.methodPending; }
 				if (methodReturn === 'cancelled') { status.textContent = config.messages.methodCancelled; }
 				methodReturn = null;
@@ -2718,12 +2731,14 @@
 						statusLink.href = statusUrl.href;
 						action = statusLink;
 					}
-				} else if (body.payment_method_id) {
+				} else if (body.payment_method_id && error.code !== 'botsubscription_checkout_invalid_coupon_code'
+					&& error.code !== 'botsubscription_checkout_coupon_not_applicable') {
 					message = config.messages.savedChargeFailed + ' ' + message;
 				}
 				form.pendingPayment = null;
 				form.lockedInputs.forEach(function (input) { input.disabled = false; });
 				if (form.updateCouponButton) { form.updateCouponButton(); }
+				if (form.updateMethodButton) { form.updateMethodButton(); }
 				submit.textContent = form.originalLabel;
 				this.setState(machine.STATES.READY, '');
 				if (freshHostedPlan && error.status === 422 &&
@@ -2803,7 +2818,8 @@
 			}
 		}
 		this.preparePaymentPanel();
-		if (previousState === machine.STATES.SUBMITTING || (previousState !== machine.STATES.LOADING && machine.isTerminal(nextState))) {
+		var displaced = !document.activeElement || document.activeElement === document.body || document.activeElement === this.refreshButton;
+		if (previousState === machine.STATES.SUBMITTING || (displaced && previousState !== machine.STATES.LOADING && machine.isTerminal(nextState))) {
 			this.statusNode.setAttribute('tabindex', '-1');
 			this.statusNode.focus();
 		}
@@ -2971,7 +2987,7 @@
 				var image = document.createElement('img');
 				image.addEventListener('error', function () {
 					image.hidden = true;
-					if (action.qr_code.data && action.qr_code.data !== action.pay_address) {
+					if (action.pay_address && action.qr_code.data && action.qr_code.data !== action.pay_address) {
 						cryptoValue(details, config.messages.paymentQrData, action.qr_code.data);
 					}
 				}, { once: true });
@@ -2981,7 +2997,7 @@
 				image.referrerPolicy = 'no-referrer';
 				panel.appendChild(image);
 			}
-			if (!qrUrl && action.qr_code && action.qr_code.data && action.qr_code.data !== action.pay_address) {
+			if ((!qrUrl || !action.pay_address) && action.qr_code && action.qr_code.data && action.qr_code.data !== action.pay_address) {
 				cryptoValue(details, config.messages.paymentQrData, action.qr_code.data);
 			}
 			if (action.pay_address) {
@@ -3110,12 +3126,12 @@
 				this.statusNode.textContent = config.messages.action_required;
 				this.schedulePoll(data.poll_after);
 				this.renderStatusRefresh();
-				if (restoreFocus && !this.refreshButton.disabled &&
-					(!document.activeElement || document.activeElement === document.body || document.activeElement === button)) {
-					this.refreshButton.focus();
-				}
 			} else {
 				this.renderAttempt();
+			}
+			if (restoreFocus && !machine.isTerminal(this.state) && this.refreshButton && !this.refreshButton.disabled &&
+				(!document.activeElement || document.activeElement === document.body || document.activeElement === button)) {
+				this.refreshButton.focus();
 			}
 			if (this.pollTimer && (manual || data.stale)) {
 				this.statusNode.textContent = data.stale ? config.messages.statusRefreshDelayed : config.messages.paymentStillPending;

@@ -167,6 +167,7 @@ final class ConnectionController {
 			'webhook_id'                            => '',
 			'webhook_secret'                        => '',
 			'webhook_auto_repair'                   => false,
+			'webhook_retry_after'                   => 0,
 			'last_webhook_registration_at'          => gmdate( 'c' ),
 			'last_webhook_registration_code'        => 'DISABLED_BY_ADMINISTRATOR',
 			'last_webhook_registration_http_status' => 0,
@@ -245,6 +246,10 @@ final class ConnectionController {
 		$this->authorize( self::PREPARE_DESIGN_ACTION );
 
 		$page_id = (int) $this->options->all()['checkout_page_id'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- authorize() verifies the design action nonce above.
+		if ( ! isset( $_GET['page_id'] ) || absint( $_GET['page_id'] ) !== $page_id ) {
+			$this->redirect( 'checkout_settings_changed' );
+		}
 
 		if ( $page_id <= 0 || PortalPages::posts_page_id() === $page_id || 'page' !== get_post_type( $page_id ) || 'trash' === get_post_status( $page_id ) ) {
 			$this->redirect( 'checkout_design_page_missing' );
@@ -303,6 +308,7 @@ final class ConnectionController {
 			'webhook_id'                               => '',
 			'webhook_secret'                           => '',
 			'webhook_auto_repair'                      => true,
+			'webhook_retry_after'                      => 0,
 			'last_webhook_registration_at'             => '',
 			'last_webhook_registration_code'           => '',
 			'last_webhook_registration_http_status'    => 0,

@@ -344,16 +344,35 @@ final class AdminPage {
 	}
 
 	private function account_pages_form( PortalPages $portal ): void {
-		$ids     = $portal->assigned();
-		$links   = $portal->permalinks();
-		$choices = $this->page_choices( array( $ids['checkout'] ), $ids );
+		$ids   = $portal->assigned();
+		$links = $portal->permalinks( $ids );
 		?>
 		<h2 id="botsubscription-account-pages"><?php esc_html_e( 'Page assignments', 'botsubscription' ); ?></h2>
-		<p><?php esc_html_e( 'Select a different WordPress page for each section or publish the missing pages with a checkout block. Assigned pages keep their content. You can rename them and edit their permalinks in Pages.', 'botsubscription' ); ?></p>
 		<form method="post" data-bs-account-pages action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::PAGES_ACTION ); ?>">
 			<?php wp_nonce_field( self::PAGES_ACTION ); ?>
 			<input type="hidden" name="page_snapshot" value="<?php echo esc_attr( hash( 'sha256', (string) wp_json_encode( $ids ) ) ); ?>">
+			<?php if ( ! isset( $links['checkout'] ) ) : ?>
+				<p><?php esc_html_e( 'Select assignments to remove. The pages and their content will stay in WordPress.', 'botsubscription' ); ?></p>
+				<?php foreach ( array_intersect_key( PortalPages::sections(), $ids ) as $slug => $label ) : ?>
+					<p><label><input type="checkbox" name="account_pages[<?php echo esc_attr( $slug ); ?>]" value="0"> <?php echo esc_html( $label . ' - ' . get_the_title( $ids[ $slug ] ) ); ?></label></p>
+				<?php endforeach; ?>
+				<?php submit_button( __( 'Remove selected assignments', 'botsubscription' ) ); ?>
+			<?php else : ?>
+				<?php $this->account_page_selectors( $ids, $links ); ?>
+			<?php endif; ?>
+		</form>
+		<?php
+	}
+
+	/**
+	 * @param array<string,int>    $ids   Assigned pages.
+	 * @param array<string,string> $links Published pages.
+	 */
+	private function account_page_selectors( array $ids, array $links ): void {
+		$choices = $this->page_choices( array( $ids['checkout'] ), $ids );
+		?>
+			<p><?php esc_html_e( 'Select a different WordPress page for each section or publish the missing pages with a checkout block. Assigned pages keep their content. You can rename them and edit their permalinks in Pages.', 'botsubscription' ); ?></p>
 			<table class="form-table" role="presentation">
 				<?php foreach ( PortalPages::sections() as $slug => $label ) : ?>
 					<tr>
@@ -386,7 +405,6 @@ final class AdminPage {
 			<?php if ( current_user_can( 'publish_pages' ) && array_diff_key( PortalPages::sections(), $ids ) ) : ?>
 				<?php submit_button( __( 'Publish missing account pages', 'botsubscription' ), 'primary', 'publish_missing', false ); ?>
 			<?php endif; ?>
-		</form>
 		<?php
 	}
 
@@ -396,7 +414,8 @@ final class AdminPage {
 		$portal   = new PortalPages( $this->options );
 		$settings = $this->options->all();
 		$publish  = isset( $_POST['publish_missing'] );
-		if ( ! isset( $portal->permalinks()['checkout'] ) || ( $publish && ! current_user_can( 'publish_pages' ) ) ) {
+		$ready    = isset( $portal->permalinks()['checkout'] );
+		if ( $publish && ( ! $ready || ! current_user_can( 'publish_pages' ) ) ) {
 			$this->redirect( 'invalid_page', 'pages' );
 		}
 		$snapshot = isset( $_POST['page_snapshot'] ) ? sanitize_text_field( wp_unslash( $_POST['page_snapshot'] ) ) : '';
@@ -415,7 +434,7 @@ final class AdminPage {
 			}
 			$changed = (int) ( $settings['account_page_ids'][ $slug ] ?? 0 ) !== $id;
 			if ( $id === (int) $settings['checkout_page_id'] || PortalPages::posts_page_id() === $id || 'page' !== get_post_type( $id )
-				|| 'trash' === get_post_status( $id ) || ( $changed && ! current_user_can( 'edit_post', $id ) ) ) {
+				|| 'trash' === get_post_status( $id ) || ( $changed && ( ! $ready || ! current_user_can( 'edit_post', $id ) ) ) ) {
 				$this->redirect( 'invalid_account_pages', 'pages' );
 			}
 			$ids[ $slug ] = $id;
@@ -429,12 +448,17 @@ final class AdminPage {
 		if ( $publish && ! $portal->publish_missing() ) {
 			$this->redirect( 'account_pages_failed', 'pages' );
 		}
-		$this->redirect( 'account_pages_saved', 'pages' );
+		$this->redirect( $ready ? 'account_pages_saved' : 'account_pages_released', 'pages' );
 	}
 
 	/** @param array<string,mixed> $settings Current settings. */
 	private static function checkout_snapshot( array $settings ): string {
 		return hash( 'sha256', (string) wp_json_encode( array( (int) $settings['checkout_page_id'], (bool) $settings['hide_coupon_field'] ) ) );
+	}
+
+	/** @param array<string,mixed> $settings Current settings. */
+	private static function data_snapshot( array $settings ): string {
+		return hash( 'sha256', (string) wp_json_encode( array( $settings['debug_enabled'], $settings['delete_on_uninstall'], $settings['attempt_retention_days'], $settings['webhook_retention_days'] ) ) );
 	}
 
 	public function save(): void {
@@ -467,6 +491,9 @@ final class AdminPage {
 			$next['hide_coupon_field'] = isset( $_POST['hide_coupon_field'] );
 		}
 		if ( '' === $section || 'data' === $section ) {
+			if ( isset( $_POST['data_snapshot'] ) && self::data_snapshot( $current ) !== sanitize_text_field( wp_unslash( $_POST['data_snapshot'] ) ) ) {
+				$this->redirect( 'data_settings_changed', 'data' );
+			}
 			$next['debug_enabled']          = isset( $_POST['debug_enabled'] );
 			$next['delete_on_uninstall']    = isset( $_POST['delete_on_uninstall'] );
 			$next['attempt_retention_days'] = $this->bounded_days( absint( wp_unslash( $_POST['attempt_retention_days'] ?? 7 ) ) );
@@ -655,6 +682,8 @@ final class AdminPage {
 			'schedules_restored'                       => array( 'success', __( 'Missing local schedules were restored. Existing tasks were preserved; execution still needs to be verified.', 'botsubscription' ) ),
 			'schedules_restore_failed'                 => array( 'error', __( 'One or more local schedules could not be restored. Ask your host to check WordPress cron and retry.', 'botsubscription' ) ),
 			'account_pages_saved'                      => array( 'success', __( 'Account pages saved. Share the published links from the checkout page settings.', 'botsubscription' ) ),
+			'account_pages_released'                   => array( 'success', __( 'Account page assignments updated.', 'botsubscription' ) ),
+			'data_settings_changed'                    => array( 'warning', __( 'Data settings changed while this form was open. Review the current settings before saving again.', 'botsubscription' ) ),
 			'account_pages_changed'                    => array( 'warning', __( 'Page assignments changed while this form was open. Review the current selections and try again.', 'botsubscription' ) ),
 			'checkout_settings_changed'                => array( 'warning', __( 'Checkout settings changed while this form was open. Review the current page and coupon settings before saving again.', 'botsubscription' ) ),
 			'invalid_account_pages'                    => array( 'error', __( 'Choose a different editable page for each account section.', 'botsubscription' ) ),

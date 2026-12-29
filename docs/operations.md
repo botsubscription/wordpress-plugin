@@ -87,8 +87,10 @@ Use only the new link to avoid funding the account twice.
 When checkout creation times out or returns an unreadable success response
 before an upstream ID is known, WordPress keeps
 the exact request encrypted and replays it with the same idempotency key. After
-nine minutes, automated replay stops. The next checkout recovery or WP-Cron run
-deletes the encrypted request and flags the attempt for manual reconciliation.
+nine minutes, automated replay stops. WordPress checks this deadline before
+each replay, including retries through a different gateway. The next checkout
+recovery or WP-Cron run deletes the encrypted request and flags the attempt for
+manual reconciliation even if the service requested a longer retry delay.
 
 ## Webhook processing
 
@@ -98,8 +100,10 @@ is available.
 
 A verified public connection without a registered webhook is a critical readiness
 fault. The plugin stores the last registration time, safe result code, HTTP
-status, and request ID. It schedules one repair attempt at a time and retries no
-more often than every fifteen minutes. A successful repair stores the protected
+status, request ID and retry delay. It schedules one repair attempt at a time
+and waits at least fifteen minutes between automatic attempts. Longer delays
+requested by the service apply for up to an hour, even if WordPress has to
+rebuild the schedule after reactivation. A successful repair stores the protected
 signing secret and clears the pending repair event. Deliberately removing a
 webhook pauses automatic repair so credentials can be removed without the
 webhook being recreated.

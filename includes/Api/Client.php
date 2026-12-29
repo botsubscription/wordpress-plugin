@@ -175,7 +175,7 @@ final class Client {
 	/**
 	 * @param array<string, mixed> $body Validated checkout request body.
 	 */
-	public function create_payment_request( array $body, string $idempotency_key, string $customer_token ): ApiResponse {
+	public function create_payment_request( array $body, string $idempotency_key, string $customer_token, ?int $replay_deadline = null ): ApiResponse {
 		return $this->request(
 			'POST',
 			$this->project_path( '/payment-requests' ),
@@ -184,15 +184,16 @@ final class Client {
 			$idempotency_key,
 			false,
 			$customer_token,
-			retryable: true
+			retryable: true,
+			replay_deadline: $replay_deadline
 		);
 	}
 
 	/**
 	 * @param array<string, mixed> $body Validated balance funding request.
 	 */
-	public function create_balance_topup( array $body, string $idempotency_key, string $user_token ): ApiResponse {
-		return $this->request( 'POST', $this->project_path( '/balance/topup' ), $body, true, $idempotency_key, false, $user_token, retryable: true );
+	public function create_balance_topup( array $body, string $idempotency_key, string $user_token, ?int $replay_deadline = null ): ApiResponse {
+		return $this->request( 'POST', $this->project_path( '/balance/topup' ), $body, true, $idempotency_key, false, $user_token, retryable: true, replay_deadline: $replay_deadline );
 	}
 
 	public function payment_request( string $payment_request_id, ?string $customer_token = null ): ApiResponse {
@@ -362,7 +363,8 @@ final class Client {
 		?array $diagnostic_body_override = null,
 		?int $timeout_seconds = null,
 		bool $reconciliation_probe = false,
-		?bool $retryable = null
+		?bool $retryable = null,
+		?int $replay_deadline = null
 	): ApiResponse {
 		$origins        = ApiConfiguration::origins();
 		$origin_count   = count( $origins );
@@ -457,6 +459,14 @@ final class Client {
 					$diagnostic_headers['Authorization'] = '[redacted]';
 				}
 
+				// Session verification or an earlier gateway attempt can exhaust the recovery window.
+				if ( null !== $replay_deadline ) {
+					$remaining = $replay_deadline - time();
+					if ( $remaining <= 0 ) {
+						throw new ApiException( 'The payment recovery window has closed.', 'REPLAY_EXPIRED' );
+					}
+					$args['timeout'] = min( $args['timeout'], $remaining );
+				}
 				$request_started = microtime( true );
 				add_action( 'http_api_curl', array( $this, 'configure_curl' ), 10, 3 );
 

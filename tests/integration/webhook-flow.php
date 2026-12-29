@@ -159,6 +159,23 @@ $next  = strtotime( $retry['next_attempt_at'] . ' UTC' );
 $assert( $next >= $before + 900 && wp_next_scheduled( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $event_id ) ) === $next, 'webhook retry respects the upstream delay' );
 do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $event_id );
 $assert( 1 === $status_calls && $retry === $events->find( $event_id ), 'early callback leaves the retry budget intact' );
+$overlap       = $completed_event;
+$overlap['id'] = wp_generate_uuid4();
+$assert( 202 === $dispatch( $overlap )->get_status(), 'overlapping event accepted' );
+$late_limit = static function () use ( $events, $overlap ): array {
+	$events->update( $overlap['id'], array( 'status' => 'processed' ) );
+	wp_clear_scheduled_hook( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $overlap['id'] ) );
+	return array(
+		'headers'  => array( 'retry-after' => '900' ),
+		'body'     => '{}',
+		'response' => array( 'code' => 429 ),
+	);
+};
+add_filter( 'pre_http_request', $late_limit, 20 );
+do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $overlap['id'] );
+remove_filter( 'pre_http_request', $late_limit, 20 );
+$assert( 'processed' === $events->find( $overlap['id'] )['status'] && false === wp_next_scheduled( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $overlap['id'] ) ), 'a late rate limit cannot reopen an event processed by another worker' );
+$assert( ! $events->update( $event_id, array( 'status' => 'failed' ), $failed ) && $retry === $events->find( $event_id ), 'an obsolete worker cannot override a newer retry deadline' );
 $fail_status_read = static function ( string $sql ): string {
 	static $failed_once = false;
 	if ( ! $failed_once && str_contains( $sql, 'SELECT * FROM' ) && str_contains( $sql, 'WHERE attempt_id =' ) ) {

@@ -30,6 +30,10 @@ $failover        = static function ( $preempt, array $request, string $url ) use
 		throw new RuntimeException( 'Failover request violated API transport security boundary.' );
 	}
 	$attempt = count( $failover_urls );
+	if ( 'expiring_replay' === $failover_mode ) {
+		sleep( 1 );
+		return new WP_Error( 'http_request_failed', 'Temporary timeout' );
+	}
 	if ( in_array( $failover_mode, array( 'both_delayed', 'one_delayed' ), true ) ) {
 		if ( 1 === $attempt || 'both_delayed' === $failover_mode ) {
 			return array(
@@ -142,12 +146,30 @@ $client->create_payment_request(
 	$payment_key,
 	str_repeat( 't', 40 )
 );
-$options->save( $saved_before_mut );
 if ( array( 'https://api.botsubscription.com/v2/projects/41000000-0000-4000-8000-000000000001/payment-requests', 'https://api2.botsubscription.com/v2/projects/41000000-0000-4000-8000-000000000001/payment-requests' ) !== $failover_urls
 	|| array( $payment_key, $payment_key ) !== $failover_keys
 	|| $failover_bodies[0] !== $failover_bodies[1] ) {
 	throw new RuntimeException( 'Idempotent mutation failover must reuse the exact Idempotency-Key and body across origins.' );
 }
+$failover_urls = array();
+$failover_mode = 'expiring_replay';
+try {
+	$client->create_payment_request( array(), $payment_key, str_repeat( 't', 40 ), time() );
+	throw new RuntimeException( 'An expired replay reached the gateway.' );
+} catch ( ApiException $exception ) {
+	if ( 'REPLAY_EXPIRED' !== $exception->error_code() || $failover_urls ) {
+		throw new RuntimeException( 'A delayed session read cannot extend the replay deadline.' );
+	}
+}
+try {
+	$client->create_balance_topup( array(), wp_generate_uuid4(), str_repeat( 't', 40 ), time() + 1 );
+	throw new RuntimeException( 'An expired replay reached another gateway.' );
+} catch ( ApiException $exception ) {
+	if ( 'REPLAY_EXPIRED' !== $exception->error_code() || 1 !== count( $failover_urls ) ) {
+		throw new RuntimeException( 'Replay may only start while the recovery window is open.' );
+	}
+}
+$options->save( $saved_before_mut );
 $failover_urls = array();
 $failover_mode = 'both_delayed';
 try {
@@ -244,6 +266,18 @@ $existing = wp_insert_post(
 $settings                                  = $options->all();
 $settings['account_page_ids']['documents'] = $existing;
 $options->save( $settings );
+$classic_menu = wp_create_nav_menu( 'Store navigation' );
+update_option( 'nav_menu_options', array( 'auto_add' => array( $classic_menu ) ) );
+wp_update_nav_menu_item(
+	$classic_menu,
+	0,
+	array(
+		'menu-item-object-id' => $existing,
+		'menu-item-object'    => 'page',
+		'menu-item-type'      => 'post_type',
+		'menu-item-status'    => 'publish',
+	)
+);
 if ( ! $portal->publish_missing() ) {
 	throw new RuntimeException( 'Missing account pages could not be published.' );
 }
@@ -262,6 +296,11 @@ $public_page = wp_insert_post(
 		'post_name'   => 'public-information',
 	)
 );
+$menu_pages  = array_map( 'intval', wp_list_pluck( wp_get_nav_menu_items( $classic_menu ), 'object_id' ) );
+if ( array( $existing, $public_page ) !== $menu_pages ) {
+	throw new RuntimeException( 'Account provisioning must preserve deliberate menu choices and restore automatic insertion for ordinary pages.' );
+}
+wp_delete_nav_menu( $classic_menu );
 foreach ( array( 0, 1 ) as $user_id ) {
 	wp_set_current_user( $user_id );
 	$menus = array(

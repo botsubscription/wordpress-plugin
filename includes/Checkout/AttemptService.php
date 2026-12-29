@@ -445,14 +445,13 @@ final class AttemptService {
 			return $this->public_view( $record );
 		}
 
-		// An early read must never replay creation or bypass upstream backoff.
-		$early_read = $manual && ! empty( $record['upstream_id'] ) && empty( $record['last_error_code'] );
-		if ( ! $early_read && $this->poll_wait( $record ) > 0 ) {
-			return $this->public_view( $record );
-		}
-
 		if ( '' === (string) ( $record['upstream_id'] ?? '' ) ) {
 			return $this->replay_creation( $record, $customer );
+		}
+
+		$early_read = $manual && empty( $record['last_error_code'] );
+		if ( ! $early_read && $this->poll_wait( $record ) > 0 ) {
+			return $this->public_view( $record );
 		}
 
 		try {
@@ -630,9 +629,12 @@ final class AttemptService {
 	 */
 	private function replay_creation( array $record, ?CustomerContext $customer ): array {
 		$created_at = strtotime( (string) $record['created_at'] . ' UTC' );
-
-		if ( false === $created_at || time() - $created_at >= PluginConfiguration::REQUEST_PAYLOAD_TTL_SECONDS ) {
+		$deadline   = false === $created_at ? 0 : $created_at + PluginConfiguration::REQUEST_PAYLOAD_TTL_SECONDS;
+		if ( time() >= $deadline ) {
 			return $this->public_view( $this->mark_manual_reconciliation( $record ) );
+		}
+		if ( $this->poll_wait( $record ) > 0 ) {
+			return $this->public_view( $record );
 		}
 
 		if ( empty( $record['request_payload'] ) || ! is_string( $record['request_payload'] ) ) {
@@ -654,10 +656,13 @@ final class AttemptService {
 
 		try {
 			$response = 'balance' === ( $record['request_type'] ?? 'plan' )
-				? $this->client->create_balance_topup( $body, (string) $record['idempotency_key'], $customer->token() )
-				: $this->client->create_payment_request( $body, (string) $record['idempotency_key'], $customer->token() );
+				? $this->client->create_balance_topup( $body, (string) $record['idempotency_key'], $customer->token(), $deadline )
+				: $this->client->create_payment_request( $body, (string) $record['idempotency_key'], $customer->token(), $deadline );
 			return $this->apply_response( $record, $response, array( 'provider' => '' ) );
 		} catch ( ApiException $exception ) {
+			if ( 0 === $exception->http_status() && 'REPLAY_EXPIRED' === $exception->error_code() ) {
+				return $this->public_view( $this->mark_manual_reconciliation( $record ) );
+			}
 			// A denied replay says nothing about the outcome of the original request.
 			if ( 401 === $exception->http_status() ) {
 				$this->auth->invalidate( (string) $record['session_hash'] );

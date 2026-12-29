@@ -95,22 +95,26 @@ final class EventProcessor {
 		$event_id      = (string) $event['event_id'];
 
 		if ( $attempt_count >= self::MAX_ATTEMPTS ) {
-			$this->finish( $event_id, 'failed', $error_code, $attempt_count );
+			$this->finish( $event_id, 'failed', $error_code, $attempt_count, $event );
 			return;
 		}
 
 		$delay = min( 3600, max( $retry_after ?? 0, 30 * ( 2 ** ( $attempt_count - 1 ) ) ) );
 		$next  = time() + $delay;
 
-		$this->events->update(
+		$updated = $this->events->update(
 			$event_id,
 			array(
 				'status'          => 'retry',
 				'attempt_count'   => $attempt_count,
 				'last_error_code' => $this->bounded_code( $error_code ),
 				'next_attempt_at' => gmdate( 'Y-m-d H:i:s', $next ),
-			)
+			),
+			$event
 		);
+		if ( ! $updated ) {
+			return;
+		}
 
 		// Reconciliation can run before the queued callback. WordPress suppresses identical events within ten minutes.
 		wp_clear_scheduled_hook( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $event_id ) );
@@ -121,7 +125,7 @@ final class EventProcessor {
 		);
 	}
 
-	private function finish( string $event_id, string $status, ?string $error_code = null, ?int $attempt_count = null ): void {
+	private function finish( string $event_id, string $status, ?string $error_code = null, ?int $attempt_count = null, ?array $expected = null ): void {
 		$fields = array(
 			'status'          => $status,
 			'processed_at'    => gmdate( 'Y-m-d H:i:s' ),
@@ -133,7 +137,7 @@ final class EventProcessor {
 			$fields['attempt_count'] = $attempt_count;
 		}
 
-		$this->events->update( $event_id, $fields );
+		$this->events->update( $event_id, $fields, $expected );
 	}
 
 	private function bounded_code( string $code ): string {

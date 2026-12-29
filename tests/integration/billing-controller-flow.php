@@ -48,6 +48,9 @@ $billing_gate_filter  = static function ( $preempt, array $args, string $url ) u
 	}
 	if ( '/v2/projects/' . $project_id . '/users/invoicing' === $path ) {
 		$billing_gate_calls[] = $args['method'];
+		if ( 'expired' === $billing_gate_mode ) {
+			return $http_response( 401, array( 'error' => array( 'error_code' => 'UNAUTHORIZED' ) ) );
+		}
 		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'billing controller retains buyer authorization for private profile data' );
 		if ( 'PATCH' === $args['method'] ) {
 			$patch_key = (string) ( $args['headers']['Idempotency-Key'] ?? '' );
@@ -159,7 +162,19 @@ $before                  = count( $billing_gate_calls );
 $response                = $billing_gate_post( 'billing', array(), $billing_guest_csrf );
 $assert( 401 === $response->get_status() && count( $billing_gate_calls ) === $before, 'anonymous browser cannot discover another customer billing profile' );
 $_COOKIE[ $cookie_name ] = $billing_saved_cookie;
-$billing_trace_data      = wp_json_encode( ( new \BotSubscription\Checkout\Support\ApiTraceRecorder( new \BotSubscription\Checkout\Support\Redactor() ) )->entries() );
+$billing_gate_mode       = 'expired';
+$billing_sessions        = new \BotSubscription\Checkout\Storage\CustomerSessionRepository();
+$billing_session         = $billing_sessions->find( $authenticated_session_hash );
+$expiry_cases            = array(
+	'billing'        => 'authentication_required',
+	'billing-update' => 'billing_update_unconfirmed',
+);
+foreach ( $expiry_cases as $section => $expected ) {
+	$response = $billing_gate_post( $section, 'billing' === $section ? array() : array( 'changes' => array( 'city' => 'Test City' ) ) );
+	$assert( 401 === $response->get_status() && 'botsubscription_checkout_' . $expected === $response->get_data()['code'] && null === $billing_sessions->find( $authenticated_session_hash ), 'a billing 401 clears access and preserves update uncertainty' );
+	$wpdb->insert( \BotSubscription\Checkout\Storage\Schema::customer_sessions_table(), $billing_session );
+}
+$billing_trace_data = wp_json_encode( ( new \BotSubscription\Checkout\Support\ApiTraceRecorder( new \BotSubscription\Checkout\Support\Redactor() ) )->entries() );
 $assert( ! str_contains( $billing_trace_data, 'Synthetic Controller City' ) && ! str_contains( $billing_trace_data, 'Uncertain City' ), 'billing controller profile payloads stay out of diagnostic traces' );
 remove_filter( 'pre_http_request', $billing_gate_filter, 10 );
 add_filter( 'pre_http_request', $filter, 10, 3 );
