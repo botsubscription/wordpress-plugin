@@ -203,7 +203,7 @@ final class AdminPage {
 
 		?>
 		<div class="wrap botsubscription-checkout-admin">
-			<header class="bs-admin-bar">
+			<div class="bs-admin-bar">
 				<div class="bs-admin-brand">
 					<span class="bs-admin-lockup">
 						<a class="bs-admin-logo" href="<?php echo esc_url( self::url( 'overview' ) ); ?>">
@@ -228,7 +228,7 @@ final class AdminPage {
 						<a class="button bs-admin-view" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( $links['checkout'] ); ?>"><?php esc_html_e( 'View checkout', 'botsubscription' ); ?> <span class="dashicons dashicons-external" aria-hidden="true"></span></a>
 					<?php endif; ?>
 				</div>
-			</header>
+			</div>
 			<h1 class="<?php echo 'overview' === $section ? 'screen-reader-text' : 'bs-admin-title'; ?>"><?php echo esc_html( $screens[ $section ] ); ?></h1>
 			<hr class="wp-header-end">
 			<?php $this->render_status( $status, $settings ); ?>

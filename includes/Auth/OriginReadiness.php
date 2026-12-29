@@ -58,20 +58,61 @@ final class OriginReadiness {
 			return $known;
 		}
 		try {
-			$status = $this->read( $this->options->project_id(), null, $host );
-			$ready  = $status['login'] && $status['payment'];
+			$status    = $this->read( $this->options->project_id(), null, $host );
+			$ready     = $status['login'] && $status['payment'];
+			$confirmed = true;
 		} catch ( RuntimeException ) {
-			$ready = false;
+			$ready     = false;
+			$confirmed = false;
 		}
-		$value = array(
-			'binding' => $binding,
-			'ready'   => $ready,
-		);
-		set_transient( WebsiteProof::CACHE, $value, $ready ? 60 : 15 );
+		self::remember( (string) $binding, $ready, $confirmed );
 		return $ready;
 	}
 
-	/** A cache miss is inconclusive until the next storefront request checks the website. */
+	/** Records a check made on the administration screen for the connected project. */
+	public static function record( OptionRepository $options, bool $ready ): void {
+		self::local_status( $options, $binding );
+		if ( null !== $binding ) {
+			self::remember( $binding, $ready );
+		}
+	}
+
+	/**
+	 * The most recent answer from BotSubscription for the current website. Checkout must use local_status() instead, which ignores expired results.
+	 *
+	 * @return array{ready: bool, checked_at: int}|null
+	 */
+	public static function last_check( OptionRepository $options ): ?array {
+		self::local_status( $options, $binding );
+		$cached = get_transient( WebsiteProof::CACHE );
+		if ( null === $binding || ! is_array( $cached ) || ( $cached['binding'] ?? '' ) !== $binding || ! isset( $cached['last_ready'], $cached['checked_at'] ) ) {
+			return null;
+		}
+		return array(
+			'ready'      => true === $cached['last_ready'],
+			'checked_at' => (int) $cached['checked_at'],
+		);
+	}
+
+	/** A failed request pauses checkout briefly but keeps the previous answer for administrators. */
+	private static function remember( string $binding, bool $ready, bool $confirmed = true ): void {
+		$now    = time();
+		$value  = array(
+			'binding'     => $binding,
+			'ready'       => $ready,
+			'fresh_until' => $now + ( $ready ? 60 : 15 ),
+		);
+		$cached = get_transient( WebsiteProof::CACHE );
+		if ( $confirmed ) {
+			$value['last_ready'] = $ready;
+			$value['checked_at'] = $now;
+		} elseif ( is_array( $cached ) && ( $cached['binding'] ?? '' ) === $binding ) {
+			$value += array_intersect_key( $cached, array_flip( array( 'last_ready', 'checked_at' ) ) );
+		}
+		set_transient( WebsiteProof::CACHE, $value, WEEK_IN_SECONDS );
+	}
+
+	/** An expired or missing result is inconclusive until the next storefront request checks the website. */
 	public static function local_status( OptionRepository $options, ?string &$binding = null, ?string &$host = null ): ?bool {
 		$proof   = get_option( WebsiteProof::OPTION );
 		$project = $options->project_id();
@@ -84,7 +125,7 @@ final class OriginReadiness {
 		}
 		$binding = hash( 'sha256', $project . '|' . $host . '|' . $proof['api'] . '|' . $proof['pending_id'] );
 		$cached  = get_transient( WebsiteProof::CACHE );
-		if ( is_array( $cached ) && ( $cached['binding'] ?? '' ) === $binding ) {
+		if ( is_array( $cached ) && ( $cached['binding'] ?? '' ) === $binding && (int) ( $cached['fresh_until'] ?? 0 ) > time() ) {
 			return true === ( $cached['ready'] ?? false );
 		}
 		return null;

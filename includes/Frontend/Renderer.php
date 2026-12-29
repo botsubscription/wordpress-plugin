@@ -362,6 +362,7 @@ final class Renderer {
 				'noMethods'            => __( 'You haven’t saved any payment methods yet.', 'botsubscription' ),
 				'methodRemoved'        => __( 'Payment method removed.', 'botsubscription' ),
 				'methodsUncertain'     => __( 'We couldn’t confirm the change. Refresh the list before trying again.', 'botsubscription' ),
+				'checkingCoupon'       => __( 'Checking code…', 'botsubscription' ),
 				'loading'              => __( 'Loading checkout…', 'botsubscription' ),
 				'checkoutTitle'        => __( 'Checkout', 'botsubscription' ),
 				'orderOverview'        => __( 'Order overview', 'botsubscription' ),
@@ -560,11 +561,16 @@ final class Renderer {
 				'pollingPaused'        => __( 'Still waiting for this payment. Use Check payment status below. Don’t start a new payment, or you may be charged twice.', 'botsubscription' ),
 				'checkPaymentStatus'   => __( 'Check payment status', 'botsubscription' ),
 				'checkingStatus'       => __( 'Checking status…', 'botsubscription' ),
+				/* translators: %s: Seconds until another payment attempt is allowed. */
+				'retryInSeconds'       => __( 'You can try again in %s s.', 'botsubscription' ),
+				/* translators: %s: Minutes until another payment attempt is allowed. */
+				'retryInMinutes'       => __( 'You can try again in about %s min.', 'botsubscription' ),
 				/* translators: %s: Seconds until another manual check is available. */
 				'checkAgain'           => __( 'Check again in %s s', 'botsubscription' ),
 				/* translators: %s: Seconds until the next automatic payment check. */
 				'nextAutomaticCheck'   => __( 'Next automatic check in %s s', 'botsubscription' ),
 				'paymentStillPending'  => __( 'Payment hasn’t been confirmed yet.', 'botsubscription' ),
+				'paymentPreparing'     => __( 'Your payment is being prepared. This can take up to a minute.', 'botsubscription' ),
 				'statusRefreshDelayed' => __( 'Payment status could not be refreshed. We will try again.', 'botsubscription' ),
 				'selectOption'         => __( 'Select an option', 'botsubscription' ),
 			),

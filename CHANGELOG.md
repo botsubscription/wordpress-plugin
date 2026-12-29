@@ -4,6 +4,16 @@ All notable changes to BotSubscription for WordPress are recorded here. Releases
 semantic version numbers; unreleased changes are collected under an
 `Unreleased` heading before the next version is cut.
 
+## 1.0.3
+
+- Keep the last website check in System health after the storefront cache expires, and record checks made under Website verification.
+- Tell buyers when they can retry after reaching the payment attempt limit, and suggest another payment option when the provider rejects the order details.
+- Describe a payment that BotSubscription is still preparing instead of reporting a failed status check.
+- Allow account pages to be saved again when a page load is stopped while publishing.
+- Use one date format across memberships, payment history, documents, balance activity and payment deadlines.
+- Show a singular unit for a single billing period and correct the capitalization of PayPal and card brands.
+- Raise the contrast of status descriptions, separate the verified checkout button from the readiness list and remove a nested banner landmark in the admin screens.
+
 ## 1.0.2
 
 - Keep payment recovery available after an unreadable success response and preserve recovered payments when a delayed error arrives.

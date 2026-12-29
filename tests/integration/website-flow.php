@@ -270,6 +270,20 @@ $settings['checkout_page_id'] = (int) get_posts( array( 'post_type' => 'page' ) 
 $options->save( $settings );
 $check( $readiness->checkout_ready(), 'connected key reads checkout readiness' );
 $check( true === OriginReadiness::local_status( $options ), 'local status reflects confirmed readiness' );
+delete_transient( WebsiteProof::CACHE );
+$run( 'status' );
+$check( true === OriginReadiness::local_status( $options ), 'an administrator check confirms customer login' );
+$expired_check = get_transient( WebsiteProof::CACHE );
+set_transient( WebsiteProof::CACHE, array_replace( $expired_check, array( 'fresh_until' => time() - 1 ) ), HOUR_IN_SECONDS );
+$check( null === OriginReadiness::local_status( $options ), 'checkout ignores an expired website check' );
+$check( true === OriginReadiness::last_check( $options )['ready'] && OriginReadiness::last_check( $options )['checked_at'] === $expired_check['checked_at'], 'System health keeps the last confirmed website check' );
+$outage = static fn () => new WP_Error( 'http_request_failed', 'Synthetic outage' );
+add_filter( 'pre_http_request', $outage, 20 );
+$check( ! $readiness->checkout_ready(), 'checkout stays closed while the website status is unavailable' );
+$check( true === OriginReadiness::last_check( $options )['ready'], 'an outage does not replace the last confirmed website check' );
+remove_filter( 'pre_http_request', $outage, 20 );
+delete_transient( WebsiteProof::CACHE );
+$check( $readiness->checkout_ready(), 'checkout reopens after the website status returns' );
 $exchange = static function ( $preempt, $args, $url ) use ( $check, $host, $nonce ) {
 	$path     = '/v2/oauth/exchange';
 	$origin   = 'https://' . $host;
@@ -294,6 +308,7 @@ $state['reasons']               = array( 'PAYMENT_RETURN_NOT_ALLOWED' );
 $check( ! $readiness->checkout_ready(), 'login alone cannot enable payment' );
 $check( false === OriginReadiness::local_status( $options ), 'local status reflects pending website approval' );
 delete_transient( WebsiteProof::CACHE );
+$check( null === OriginReadiness::last_check( $options ), 'a missing check is not reported as confirmed' );
 $check( null === OriginReadiness::local_status( $options ), 'missing status does not imply website approval or rejection' );
 $check( ! WebsiteProof::matches( wp_generate_uuid4(), $host ), 'proof cannot authorize another project' );
 $options->save( $original );

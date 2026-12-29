@@ -20,6 +20,7 @@ $projection_fixture = array(
 );
 $projection         = PaymentMethodService::project( $projection_fixture );
 $assert( 12 === $projection['exp_month'] && 2020 === $projection['exp_year'], 'saved method expiry is projected as bounded display integers' );
+$assert( 'Visa •••• 4242' === $projection['label'], 'card brands start with a capital letter' );
 $assert( $projection['usable'], 'past card expiry does not override authoritative charge usability' );
 $assert( array( 'id', 'merchant_account_id', 'label', 'exp_month', 'exp_year', 'usable' ) === array_keys( $projection ), 'saved method projection exposes no provider tokens or payer identifiers' );
 

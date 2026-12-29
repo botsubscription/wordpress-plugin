@@ -187,8 +187,9 @@
 .bs-admin-status dd.is-ok::before { background: #1a9a4b; }
 .bs-admin-status dd.is-attention::before { background: #c9372c; }
 .bs-admin-status dd.is-plain::before { content: none; }
-.bs-admin-status dt > span { display: block; color: #6b7a8d; font-size: .82rem; }
+.bs-admin-status dt > span { display: block; color: #5f6d7f; font-size: .82rem; }
 .botsubscription-checkout-admin .bs-admin-checks { display: block; margin: 1rem 0 0; border-block: 1px solid var(--bs-line); }
+.botsubscription-checkout-admin .bs-admin-checks + .button { margin-top: 1.25rem; }
 .bs-admin-checks dt { color: var(--bs-ink); font-weight: 600; }
 .bs-admin-checks dt > span { margin-top: .1rem; font-weight: 400; }
 .bs-admin-checks dd { flex: none; }

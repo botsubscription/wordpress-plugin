@@ -8,9 +8,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-$botsubscription_checkout_can_check = $has_api_key && $this->is_uuid( (string) $settings['project_id'] );
+$botsubscription_checkout_can_check   = $has_api_key && $this->is_uuid( (string) $settings['project_id'] );
+$botsubscription_checkout_login_check = null;
 try {
 	$botsubscription_checkout_can_login = $botsubscription_checkout_can_check && ! $login_status['blocked'] ? \BotSubscription\Checkout\Auth\OriginReadiness::local_status( $this->options ) : false;
+	if ( false !== $botsubscription_checkout_can_login ) {
+		$botsubscription_checkout_login_check = \BotSubscription\Checkout\Auth\OriginReadiness::last_check( $this->options );
+		$botsubscription_checkout_can_login ??= $botsubscription_checkout_login_check['ready'] ?? null;
+	}
 } catch ( \RuntimeException ) {
 	$botsubscription_checkout_can_login = false;
 }
@@ -48,10 +53,14 @@ $botsubscription_checkout_updates = $webhook_registered
 		<div>
 			<dt>
 				<?php esc_html_e( 'Customer sign-in', 'botsubscription' ); ?>
-				<span><?php esc_html_e( 'Discord or Telegram sign-in on the checkout page.', 'botsubscription' ); ?></span>
+				<?php if ( null !== $botsubscription_checkout_login_check ) : ?>
+					<span><?php esc_html_e( 'Last checked', 'botsubscription' ); ?> <?php echo esc_html( $this->local_time( $botsubscription_checkout_login_check['checked_at'] ) ); ?></span>
+				<?php else : ?>
+					<span><?php esc_html_e( 'Discord or Telegram sign-in on the checkout page.', 'botsubscription' ); ?></span>
+				<?php endif; ?>
 			</dt>
 			<?php if ( null === $botsubscription_checkout_can_login ) : ?>
-				<dd><?php esc_html_e( 'Check website status', 'botsubscription' ); ?></dd>
+				<dd><a href="<?php echo esc_url( self::url( 'website' ) ); ?>"><?php esc_html_e( 'Check website status', 'botsubscription' ); ?></a></dd>
 			<?php else : ?>
 				<dd class="<?php echo $botsubscription_checkout_can_login ? 'is-ok' : 'is-attention'; ?>"><?php echo $botsubscription_checkout_can_login ? esc_html__( 'Enabled', 'botsubscription' ) : esc_html__( 'Unavailable', 'botsubscription' ); ?></dd>
 			<?php endif; ?>
@@ -95,9 +104,13 @@ $botsubscription_checkout_updates = $webhook_registered
 <details class="bs-admin-card bs-admin-technical">
 	<?php $this->technical_summary(); ?>
 	<h3><?php esc_html_e( 'Customer login readiness', 'botsubscription' ); ?></h3>
+	<?php if ( '' === $login_status['message'] && true === ( $botsubscription_checkout_login_check['ready'] ?? false ) ) : ?>
+	<p><?php esc_html_e( 'BotSubscription accepted this website for customer login and payment returns at the last check.', 'botsubscription' ); ?></p>
+	<?php else : ?>
 	<p><?php echo esc_html( '' !== $login_status['message'] ? $login_status['message'] : __( 'Login return-host acceptance has not been verified. A successful API connection check does not prove that customers can log in.', 'botsubscription' ) ); ?></p>
+	<?php endif; ?>
 	<p><?php esc_html_e( 'Configured return URL:', 'botsubscription' ); ?> <code><?php echo esc_html( '' !== $login_readiness->return_url() ? $login_readiness->return_url() : __( 'No published checkout page selected', 'botsubscription' ) ); ?></code></p>
-	<p><?php esc_html_e( 'Select a published HTTPS page under Checkout, then check login and payment returns.', 'botsubscription' ); ?> <a href="<?php echo esc_url( self::url( 'website' ) ); ?>"><?php esc_html_e( 'Website verification', 'botsubscription' ); ?></a></p>
+	<p><?php echo '' === $login_readiness->return_url() ? esc_html__( 'Select a published HTTPS page under Checkout, then check login and payment returns.', 'botsubscription' ) : esc_html__( 'Check login and payment returns after changing the checkout page or domain.', 'botsubscription' ); ?> <a href="<?php echo esc_url( self::url( 'website' ) ); ?>"><?php esc_html_e( 'Website verification', 'botsubscription' ); ?></a></p>
 	<?php if ( 'LOGIN_INITIALIZATION_REJECTED' === $login_status['code'] ) : ?>
 		<p><?php esc_html_e( 'The backend rejected login initialization with HTTP 400. Inspect the redacted API activity using the support reference for the underlying reason; this status alone does not prove an HTTPS or allowlist failure. Login is paused for two minutes, then a visitor can reload and try again. A changed return URL or API origin is checked immediately.', 'botsubscription' ); ?></p>
 		<?php if ( '' !== $login_status['request_id'] ) : ?>

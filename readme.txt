@@ -4,7 +4,7 @@ Tags: memberships, telegram, discord, subscriptions, checkout
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.2
-Stable tag: 1.0.2
+Stable tag: 1.0.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -214,6 +214,14 @@ before deletion because the site's three checkout tables can remain.
 2. Open included chats from the Memberships page.
 
 == Changelog ==
+
+= 1.0.3 =
+
+* Show how long to wait after too many payment attempts and suggest another payment option when a provider cannot accept an order.
+* Explain when a payment is still being prepared instead of reporting a failed status check.
+* Keep the last website check visible in System health and let administrators save account pages after stopping a page load.
+* Use one date format in account pages and correct plan duration, PayPal and card brand names.
+* Improve text contrast and spacing on the BotSubscription admin screens.
 
 = 1.0.2 =
 

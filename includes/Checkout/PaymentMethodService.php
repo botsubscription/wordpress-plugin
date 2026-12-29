@@ -65,7 +65,7 @@ final class PaymentMethodService {
 		$year     = $metadata['exp_year'] ?? null;
 		$expiry   = is_int( $month ) && $month >= 1 && $month <= 12 && is_int( $year ) && $year >= 1000 && $year <= 9999;
 		if ( '' === $label ) {
-			$label = '' !== $last4 ? trim( $brand . ' •••• ' . $last4 ) : self::display_text( $email );
+			$label = '' !== $last4 ? trim( ucfirst( $brand ) . ' •••• ' . $last4 ) : self::display_text( $email );
 		}
 		return array(
 			'id'                  => strtolower( $item['payment_method_id'] ),

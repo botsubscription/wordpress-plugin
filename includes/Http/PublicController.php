@@ -770,7 +770,9 @@ final class PublicController {
 		$retry_after = $this->rate_limiter->consume( $this->session->hash( $token ) );
 
 		if ( null !== $retry_after ) {
-			return $this->error( 'RATE_LIMITED', 429, $retry_after );
+			$error = $this->error( 'RATE_LIMITED', 429, $retry_after );
+			$error->add_data( $error->get_error_data() + array( 'rejected_before_submission' => true ) );
+			return $error;
 		}
 
 		if ( strlen( $request->get_body() ) > PluginConfiguration::MAX_PUBLIC_REQUEST_BYTES ) {
@@ -957,8 +959,10 @@ final class PublicController {
 	}
 
 	private function checkout_error( CheckoutException $exception ): WP_Error {
+		// BotSubscription reports a currency or option the provider cannot accept as a generic validation error.
+		$code  = 'VALIDATION_ERROR' === $exception->error_code() ? 'PAYMENT_DETAILS_REJECTED' : $exception->error_code();
 		$error = $this->error(
-			$exception->error_code(),
+			$code,
 			$exception->http_status(),
 			$exception->retry_after_seconds(),
 			$exception->request_id()
@@ -1045,6 +1049,7 @@ final class PublicController {
 			'INVALID_REQUEST', 'REQUEST_TOO_LARGE' => __( 'The checkout request is invalid. Refresh the page and try again.', 'botsubscription' ),
 			'PLAN_NOT_AVAILABLE' => __( 'The selected plan is no longer available.', 'botsubscription' ),
 			'MERCHANT_ACCOUNT_NOT_AVAILABLE', 'MERCHANT_ACCOUNT_NOT_ALLOWED' => __( 'The selected payment option is no longer available.', 'botsubscription' ),
+			'PAYMENT_DETAILS_REJECTED' => __( 'This payment option can’t accept this order. Choose another payment option or check the details you entered.', 'botsubscription' ),
 			'PAYMENT_GATEWAY_UNAVAILABLE' => __( 'This payment option is unavailable. Choose another option or contact the site owner with the support reference.', 'botsubscription' ),
 			'ENVIRONMENT_MISMATCH' => __( 'This payment option isn’t available on this site right now. Choose another one or contact the site owner.', 'botsubscription' ),
 			'INVALID_PAYMENT_ENVIRONMENT' => __( 'This payment option couldn’t be checked. Please contact the site owner.', 'botsubscription' ),

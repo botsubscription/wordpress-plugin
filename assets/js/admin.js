@@ -199,13 +199,13 @@
 
 	function start() {
 		document.querySelectorAll('[data-bs-account-pages]').forEach(function (form) {
-			var publishing = false;
+			var blockedUntil = 0;
 			form.addEventListener('submit', function (event) {
-				if (publishing) { event.preventDefault(); return; }
-				// Keep the submitter enabled so WordPress receives publish_missing.
-				publishing = !event.defaultPrevented && event.submitter && event.submitter.name === 'publish_missing';
+				if (Date.now() < blockedUntil) { event.preventDefault(); return; }
+				// Keep the submitter enabled so WordPress receives publish_missing. A stopped page load must not block later saves.
+				blockedUntil = !event.defaultPrevented && event.submitter && event.submitter.name === 'publish_missing' ? Date.now() + 5000 : 0;
 			});
-			window.addEventListener('pageshow', function () { publishing = false; });
+			window.addEventListener('pageshow', function () { blockedUntil = 0; });
 		});
 		document.querySelectorAll('[data-bs-website]').forEach(enableWebsite);
 		document.querySelectorAll('.botsubscription-checkout-admin [data-bs-copy]').forEach(enableCopy);

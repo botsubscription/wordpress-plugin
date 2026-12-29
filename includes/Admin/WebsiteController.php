@@ -234,11 +234,13 @@ final class WebsiteController {
 			'payment' => $status['payment'],
 		);
 		$record = get_option( WebsiteProof::OPTION );
+		if ( $project === $this->options->project_id() ) {
+			OriginReadiness::record( $this->options, $status['login'] && $status['payment'] );
+		}
 		if ( $status['login'] && $status['payment'] ) {
 			if ( is_array( $record ) && ( $record['project'] ?? null ) === $project && ( $record['hostname'] ?? null ) !== $host ) {
 				return $this->failure( __( 'A local website proof for an earlier domain is blocking checkout. Disconnect any saved credentials, choose Remove local website proof, then reconnect on this domain.', 'botsubscription' ) );
 			}
-			delete_transient( WebsiteProof::CACHE );
 			delete_transient( 'botsubscription_checkout_login_rejection' );
 			$view['message'] = __( 'Your website is ready for customer login and payment returns.', 'botsubscription' );
 			return $view;

@@ -384,7 +384,7 @@ final class StorefrontService {
 			'price'                 => $price,
 			'currency'              => $currency,
 			'price_formatted'       => $formatted,
-			'duration'              => $this->text( $item['plan_duration'] ?? null, 80 ),
+			'duration'              => $this->duration( $item['plan_duration'] ?? null ),
 			'description'           => $this->text( $data['plan_description'] ?? ( $item['plan_description'] ?? null ), 2000 ),
 			'recurring'             => $this->boolean( $data, 'plan_recurring', false ),
 			'one_time'              => $this->boolean( $data, 'plan_one_time', true ),
@@ -419,12 +419,23 @@ final class StorefrontService {
 		return array(
 			'id'                   => $id,
 			'provider'             => $provider,
-			'label'                => $this->text( $item['label'] ?? ( $item['display_name'] ?? ucfirst( $provider ) ), 160 ),
+			'label'                => $this->merchant_label( $item['label'] ?? ( $item['display_name'] ?? ucfirst( $provider ) ) ),
 			'environment'          => $this->key( $item['environment'] ?? null ),
 			'supported_currencies' => $this->currencies( $item['supported_currencies'] ?? array() ),
 			'supported_networks'   => $this->keys( $item['supported_networks'] ?? array() ),
 			'supports_setup'       => true === ( $item['supports_standalone_setup'] ?? false ),
 		);
+	}
+
+	/** BotSubscription can return a plural unit for a single period, such as "1 months". */
+	private function duration( mixed $value ): ?string {
+		$duration = $this->text( $value, 80 );
+		return null === $duration ? null : preg_replace( '/^1 (day|week|month|year)s$/iD', '1 $1', $duration );
+	}
+
+	private function merchant_label( mixed $value ): ?string {
+		$label = $this->text( $value, 160 );
+		return 'Paypal' === $label ? 'PayPal' : $label;
 	}
 
 	private function identifier( mixed $value ): ?string {

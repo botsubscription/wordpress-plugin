@@ -9,9 +9,11 @@ const script = fs.readFileSync(path.join(__dirname, '../../assets/js/admin.js'),
 
 test('publishing missing pages ignores double clicks and works again after navigation', () => {
 	const handlers = {};
+	let now = 1000;
 	const form = { addEventListener(name, fn) { handlers[name] = fn; } };
 	vm.runInNewContext(script, {
 		window: form,
+		Date: { now: () => now },
 		document: { readyState: 'complete', querySelectorAll: selector => selector === '[data-bs-account-pages]' ? [form] : [] }
 	});
 	const submitter = { name: 'publish_missing', disabled: false };
@@ -25,6 +27,9 @@ test('publishing missing pages ignores double clicks and works again after navig
 	handlers.pageshow();
 	handlers.submit(event);
 	assert.equal(prevented, 1);
+	now += 5000;
+	handlers.submit({ submitter: { name: 'save_pages' }, preventDefault() { prevented++; } });
+	assert.equal(prevented, 1, 'a stopped publish does not block saving');
 });
 
 function wizard(scoped = false) {

@@ -36,6 +36,8 @@ function harness(url = 'https://example.test/checkout', initialStorage = [], por
 		crypto: webcrypto,
 		BotSubscriptionCheckoutState: machine,
 		BotSubscriptionCheckoutConfig: { ...portal, restUrl: '/api', pages, messages: {
+			paymentPreparing: 'Preparing payment', statusRefreshDelayed: 'Refresh delayed', checkingCoupon: 'Checking code',
+			retryInSeconds: 'Try again in %s s', retryInMinutes: 'Try again in %s min',
 			genericError: 'Unavailable', invalidBootstrap: 'Incomplete login settings', backTo: 'Back to %s',
 			configurationError: 'Not configured', loading: 'Loading', retryLoading: 'Retry',
 			loginRequired: 'Login required', paymentLogin: 'Log in to check your payment', loginWithDiscord: 'Discord', supportReference: 'Reference',
@@ -1002,6 +1004,19 @@ test('only a confirmed gateway rejection releases the funding request for a diff
 	}
 });
 
+test('a top-up blocked before submission is not described as uncertain', async () => {
+	for (const [rejectedBeforeSubmission, earlierKey, message] of [[true, false, 'Busy. Try again in 2 min'], [false, false, 'Uncertain'], [true, true, 'Uncertain']]) {
+		const h = await fundingHarness();
+		h.window.BotSubscriptionCheckoutConfig.messages.fundingUncertain = 'Uncertain';
+		if (earlierKey) { h.storage.set('botsubscription_checkout_topup_idempotency', id); }
+		h.fundingInput('amount').value = '10';
+		const pending = h.fundingForm.submit({ preventDefault() {} });
+		h.requests.at(-1).reject(Object.assign(new Error('Busy.'), { code: 'botsubscription_checkout_rate_limited', status: 429, retryAfter: 90, rejectedBeforeSubmission }));
+		await pending;
+		assert.equal(section(h.status, 'issue').children[1].textContent, message);
+	}
+});
+
 test('project funding defaults to saving and honors an unchecked box with a separate idempotency key', async () => {
 	const h = await fundingHarness();
 	const consent = h.fundingInput('save_method');
@@ -1609,6 +1624,7 @@ test('coupon preview is deliberate, ignores stale input, and never starts a paym
 	coupon.value = 'FIRST';
 	const pending = button.click();
 	const preview = h.requests.find(request => request.path === '/coupon-preview');
+	assert.equal(result.children[0].textContent, 'Checking code');
 	assert.deepEqual(JSON.parse(preview.options.body), { plan_id: 'plan', coupon_code: 'FIRST' });
 	coupon.value = 'SECOND';
 	coupon.input();
@@ -2800,6 +2816,35 @@ test('explicit payment status keeps navigation and never sends the buyer to the 
 	h.checkout.stopPolling();
 });
 
+
+test('a payment still being prepared is not reported as a failed status check', async () => {
+	for (const [code, message] of [['SUBSCRIPTION_IN_PROGRESS', 'Preparing payment'], ['IDEMPOTENCY_KEY_IN_PROGRESS', 'Preparing payment'], ['UPSTREAM_UNAVAILABLE', 'Refresh delayed']]) {
+		const h = harness();
+		h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
+		h.checkout.attempt = { attempt_id: id, status: 'pending', poll_after: 5, stale: true, last_error_code: code };
+		h.checkout.request = async () => ({ data: h.checkout.attempt });
+		await h.checkout.refreshAttempt(id);
+		assert.equal(h.checkout.statusNode.textContent, message, code);
+		h.checkout.stopPolling();
+	}
+});
+
+test('a rate-limited payment says when it can be retried', async () => {
+	for (const [retryAfter, hint] of [[29.2, 'Try again in 30 s'], [61, 'Try again in 2 min'], [600, 'Try again in 10 min']]) {
+		const h = formHarness();
+		h.requests[0].resolve({ data: { email_required: false, settlement_currencies: null } });
+		await new Promise(setImmediate);
+		const button = h.form.querySelector('button[type="submit"]');
+		h.form.elements = [button];
+		h.form.reportValidity = () => true;
+		h.context.FormData = class { entries() { return [['plan_id', 'plan'], ['merchant_account_id', 'crypto']]; } };
+		const submit = h.checkout.submit({ preventDefault() {}, currentTarget: h.form });
+		h.requests.at(-1).reject(Object.assign(new Error('Busy.'), { status: 429, code: 'botsubscription_checkout_rate_limited', retryAfter }));
+		await submit;
+		assert.ok(JSON.stringify(h.checkout.statusNode, (key, value) => key === 'parentNode' ? undefined : value).includes('Busy. ' + hint), hint);
+		assert.equal(button.disabled, true);
+	}
+});
 
 test('manual checks respect backoff on stale WordPress reads and rate limits', async () => {
 	const h = harness();

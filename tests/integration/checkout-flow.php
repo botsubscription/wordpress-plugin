@@ -304,7 +304,7 @@ $filter = static function (
 						'plan_price'           => '19.99',
 						'plan_currency'        => 'USD',
 						'plan_price_formatted' => '$19.99',
-						'plan_duration'        => '1 month',
+						'plan_duration'        => '1 months',
 						'plan_data'            => array(
 							'plan_recurring'         => true,
 							'plan_one_time'          => false,
@@ -702,6 +702,7 @@ $bootstrap_payload = $bootstrap_response->get_data();
 $bootstrap_data    = $bootstrap_payload['data'] ?? null;
 $assert( is_array( $bootstrap_data ), 'bootstrap returns data' );
 $assert( 1 === count( $bootstrap_data['plans'] ?? array() ), 'bootstrap returns one plan' );
+$assert( '1 month' === $bootstrap_data['plans'][0]['duration'], 'a single billing period uses a singular unit' );
 $assert( 1 === count( $bootstrap_data['merchant_accounts'] ?? array() ), 'bootstrap returns one merchant account' );
 $assert( isset( $bootstrap_data['csrf_token'] ), 'bootstrap returns session-bound CSRF token' );
 $assert( true === ( $bootstrap_data['authentication']['authenticated'] ?? null ), 'catalog is exposed only after customer login' );

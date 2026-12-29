@@ -207,6 +207,22 @@
 		return config.messages.genericError;
 	}
 
+	function displayDate(value) {
+		return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+	}
+
+	function staleMessage(attempt) {
+		return attempt.last_error_code === 'SUBSCRIPTION_IN_PROGRESS' || attempt.last_error_code === 'IDEMPOTENCY_KEY_IN_PROGRESS'
+			? config.messages.paymentPreparing
+			: config.messages.statusRefreshDelayed;
+	}
+
+	function retryHint(seconds) {
+		return seconds < 60
+			? config.messages.retryInSeconds.replace('%s', String(Math.ceil(seconds)))
+			: config.messages.retryInMinutes.replace('%s', String(Math.ceil(Math.min(seconds, 3600) / 60)));
+	}
+
 	function merchantOption(account) {
 		var label = account.label || account.provider;
 		if (account.environment === 'sandbox') { label += ' (' + config.messages.sandboxMethod + ')'; }
@@ -556,6 +572,7 @@
 				error.attemptId = payload && payload.data && validAttemptId(payload.data.attempt_id) ? payload.data.attempt_id : null;
 				error.methodRejectedBeforeSubmission = !!(payload && payload.data && payload.data.method_rejected_before_submission === true);
 				error.optionsRejectedBeforeSubmission = !!(payload && payload.data && payload.data.options_rejected_before_submission === true);
+				error.rejectedBeforeSubmission = !!(payload && payload.data && payload.data.rejected_before_submission === true);
 				error.hostedPlanRejected = !!(payload && payload.data && payload.data.hosted_plan_rejected === true);
 				throw error;
 			}
@@ -2022,8 +2039,10 @@
 					retryAt = Date.now() + delay;
 					status.textContent = config.messages.retryWaiting;
 					this.setState(machine.STATES.FAILED, '');
+					// An earlier uncertain request with this key keeps its warning.
+					var notSubmitted = freshSubmission && error.rejectedBeforeSubmission === true && Number.isFinite(error.retryAfter);
 					var quoteStale = error.status === 409 && error.code === 'botsubscription_checkout_quote_stale';
-					showIssue(this.statusNode, config.messages.checkoutIssue, quoteStale ? error.message : (methodUnavailable ? config.messages.fundingMethodLost : config.messages.fundingUncertain), error);
+					showIssue(this.statusNode, config.messages.checkoutIssue, quoteStale ? error.message : (methodUnavailable ? config.messages.fundingMethodLost : (notSubmitted ? error.message + ' ' + retryHint(error.retryAfter) : config.messages.fundingUncertain)), error);
 					this.statusNode.setAttribute('tabindex', '-1');
 					this.statusNode.focus();
 					var retryTimer = window.setTimeout(function () {
@@ -2063,7 +2082,7 @@
 			if (kind === 'transactions') {
 				if (!decimal(item.amount) || !plain(item.kind, 100) || !date(item.created_at)) { return invalid(); }
 				var label = item.kind === 'adjustment' ? config.messages.historyAdjustment : config.messages.balanceChange;
-				return { title: label, amount: item.amount, date: new Date(item.created_at).toLocaleString() };
+				return { title: label, amount: item.amount, date: displayDate(item.created_at) };
 			}
 			var id = kind === 'history' ? item.id : (kind === 'documents' ? item.document_id : item.membership_id);
 			if (!plain(id, 191) || seen.has(id)) { return invalid(); }
@@ -2073,18 +2092,17 @@
 				var directionLabels = [config.messages.historyInvoice, config.messages.historyTopUp, config.messages.historyRefund, config.messages.historyAdjustment, config.messages.historyTransfer];
 				if (['paymentRequest', 'balanceTransaction'].indexOf(item.item_type) === -1 || directions.indexOf(item.direction) === -1 || !decimal(item.amount) || !currency(item.currency) || !date(item.performed_at)
 					|| (item.amount[0] === '-' && ['adjustment', 'transfer'].indexOf(item.direction) === -1)) { return invalid(); }
-				return { title: directionLabels[directions.indexOf(item.direction)], amount: item.amount + ' ' + item.currency, date: new Date(item.performed_at).toLocaleString() };
+				return { title: directionLabels[directions.indexOf(item.direction)], amount: item.amount + ' ' + item.currency, date: displayDate(item.performed_at) };
 			}
 			if (kind === 'documents') {
 				if (!validAttemptId(id) || !plain(item.kind, 100) || !plain(item.filename, 255) || !Number.isSafeInteger(item.file_size) || item.file_size < 0 || !date(item.created_at)) { return invalid(); }
 				var kindLabel = item.kind === 'invoice' ? config.messages.documentInvoice : item.kind;
-				return { title: item.filename, date: kindLabel + ' · ' + item.file_size + ' ' + config.messages.documentBytes + ' · ' + new Date(item.created_at).toLocaleString() };
+				return { title: item.filename, date: kindLabel + ' · ' + item.file_size + ' ' + config.messages.documentBytes + ' · ' + displayDate(item.created_at) };
 			}
 			if (!validAttemptId(id) || !validAttemptId(item.plan_id) || !date(item.membership_start_date) || (item.membership_end_date !== null && !date(item.membership_end_date))
 				|| ['plan_name', 'subscription_status'].some(function (key) { return item[key] !== undefined && item[key] !== null && !plain(item[key], key === 'subscription_status' ? 100 : 255); })) { return invalid(); }
-			var format = { dateStyle: 'medium', timeStyle: 'short' };
-			return new Date(item.membership_start_date).toLocaleString(undefined, format) + ' – '
-				+ (item.membership_end_date === null ? config.messages.membershipLifetime : new Date(item.membership_end_date).toLocaleString(undefined, format));
+			return displayDate(item.membership_start_date) + ' – '
+				+ (item.membership_end_date === null ? config.messages.membershipLifetime : displayDate(item.membership_end_date));
 		});
 	};
 
@@ -2136,7 +2154,7 @@
 					&& generation === this.viewGeneration && version === revision && document.documentElement.contains(form)
 					&& plan && plan.value === planId && (coupon.value || '').trim() === code;
 			}.bind(this);
-			result.replaceChildren(text('p', config.messages.loading));
+			result.replaceChildren(text('p', config.messages.checkingCoupon));
 			try {
 				var payload = await this.request('/coupon-preview', { method: 'POST', body: JSON.stringify({ plan_id: planId, coupon_code: code }) });
 				if (!current()) { return; }
@@ -2752,6 +2770,7 @@
 				}
 				var title = subscribed ? config.messages.activeMembership : config.messages.checkoutIssue;
 				if (inProgress || renewing) { title = renewing ? config.messages.renewingPlan : config.messages.openOrder; }
+				if (Number.isFinite(error.retryAfter) && error.retryAfter > 0) { message += ' ' + retryHint(error.retryAfter); }
 				showIssue(this.statusNode, title, message, error, action);
 			} else {
 				showIssue(this.statusNode, config.messages.checkoutIssue, config.messages.paymentUncertain, error);
@@ -3008,7 +3027,7 @@
 			}
 			if (deadline) {
 				var expiry = text('p', config.messages.paymentExpires + ' ', 'botsubscription-checkout__deadline');
-				var expiryTime = text('time', new Date(deadline).toLocaleString());
+				var expiryTime = text('time', displayDate(deadline));
 				expiryTime.dateTime = new Date(deadline).toISOString();
 				expiry.appendChild(expiryTime);
 				details.appendChild(expiry);
@@ -3137,7 +3156,7 @@
 				this.refreshButton.focus();
 			}
 			if (this.pollTimer && (manual || data.stale)) {
-				this.statusNode.textContent = data.stale ? config.messages.statusRefreshDelayed : config.messages.paymentStillPending;
+				this.statusNode.textContent = data.stale ? staleMessage(data) : config.messages.paymentStillPending;
 			}
 		} catch (error) {
 			if (generation !== this.viewGeneration || !document.documentElement.contains(this.root)) { return; }

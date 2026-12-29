@@ -418,6 +418,19 @@ $filter = static function (
 			);
 		}
 
+		if ( 'option_rejected' === $mode ) {
+			return $response(
+				422,
+				array(
+					'request_id' => $request_id,
+					'error'      => array(
+						'error_code' => 'VALIDATION_ERROR',
+						'message'    => 'Currency GBP is not supported by this payment provider.',
+					),
+				)
+			);
+		}
+
 		if ( 'gateway_unavailable' === $mode || 'other_bad_request' === $mode ) {
 			return $response(
 				400,
@@ -701,6 +714,10 @@ $unavailable = rest_do_request( $invalid_upstream_request( wp_generate_uuid4() )
 $assert( 400 === $unavailable->get_status() && 'botsubscription_checkout_payment_gateway_unavailable' === $unavailable->get_data()['code'], 'gateway startup failure allows choosing another payment option' );
 $assert( ! str_contains( wp_json_encode( $unavailable->get_data() ), 'secret key' ) && wp_is_uuid( $unavailable->get_data()['data']['request_id'] ), 'gateway setup details stay private while retaining the support reference' );
 
+$mode     = 'option_rejected';
+$rejected = rest_do_request( $invalid_upstream_request( wp_generate_uuid4() ) );
+$assert( 422 === $rejected->get_status() && 'botsubscription_checkout_payment_details_rejected' === $rejected->get_data()['code'], 'a rejected payment option asks the customer to choose another one' );
+
 $mode    = 'other_bad_request';
 $unknown = rest_do_request( $invalid_upstream_request( wp_generate_uuid4() ) );
 $assert( 'botsubscription_checkout_bad_request' === $unknown->get_data()['code'], 'unrelated bad requests are not classified as gateway failures' );
@@ -829,6 +846,19 @@ $assert( 'completed' === $result['status'] && $uncertain_data['attempt_id'] === 
 $assert( $before + 3 === $create_calls, 'only a fresh unpaid replacement creates a payment' );
 
 delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'attempt|' . $session_hash ), 0, 40 ) );
+$limit_key = 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'attempt|' . $session_hash ), 0, 40 );
+set_transient(
+	$limit_key,
+	array(
+		'count'      => \BotSubscription\Checkout\Config\PluginConfiguration::PUBLIC_ATTEMPT_LIMIT,
+		'expires_at' => time() + 300,
+	),
+	300
+);
+$limited = rest_do_request( $invalid_upstream_request( wp_generate_uuid4() ) );
+$assert( 429 === $limited->get_status() && true === ( $limited->get_data()['data']['rejected_before_submission'] ?? null ) && $limited->get_data()['data']['retry_after_seconds'] > 290, 'a locally limited payment reports that nothing was submitted' );
+$assert( $before + 3 === $create_calls, 'a locally limited payment never reaches the payment service' );
+delete_transient( $limit_key );
 $mode      = 'active_membership';
 $duplicate = $invalid_upstream_request( wp_generate_uuid4() );
 $before    = $create_calls;
