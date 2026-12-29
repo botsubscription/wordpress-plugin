@@ -271,7 +271,7 @@ final class Client {
 		}
 
 		$path = add_query_arg(
-			array( 'redirect_url' => $redirect_url ),
+			array( 'redirect_url' => rawurlencode( $redirect_url ) ),
 			$this->project_path( '/oauth/' . $platform . '/init' )
 		);
 

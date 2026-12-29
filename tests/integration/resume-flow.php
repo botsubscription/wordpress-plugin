@@ -9,11 +9,11 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
 $resume_original = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $attempt_id ), ARRAY_A );
 $resume_reads    = 0;
 $resume_mode     = 'payable';
-$resume_filter   = static function ( $preempt, array $args, string $url ) use ( &$resume_reads, &$resume_mode, $api_key, $payment_request_id, $assert, $http_response, $filter ) {
+$resume_filter   = static function ( $preempt, array $args, string $url ) use ( &$resume_reads, &$resume_mode, $customer_token, $payment_request_id, $assert, $http_response, $filter ) {
 	$path = (string) wp_parse_url( $url, PHP_URL_PATH );
 	if ( 'GET' === $args['method'] && str_ends_with( $path, '/payment-requests/' . $payment_request_id ) ) {
 		++$resume_reads;
-		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $api_key, 'status-based resume reads use the project credential' );
+		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'status-based resume reads use the owning customer credential' );
 		$data = array(
 			'payment_request_id' => $payment_request_id,
 			'status'             => 'terminal' === $resume_mode ? 'completed' : 'pending',

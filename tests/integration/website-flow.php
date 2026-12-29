@@ -34,7 +34,7 @@ $proof           = new WebsiteProof( $options, $protector );
 $readiness       = new OriginReadiness( $client, $options );
 $controller      = new WebsiteController( $options, $protector, $client, $proof, $readiness );
 $project         = wp_generate_uuid4();
-$key             = wp_generate_password( 36, false );
+$key             = wp_generate_password( 36, false ) . '%41<';
 $secret          = wp_generate_password( 41, false ) . '_-';
 $id              = wp_generate_uuid4();
 $operation       = wp_generate_uuid4();
@@ -107,6 +107,35 @@ $filter          = static function ( $preempt, $args, $url ) use ( &$state, &$fa
 	);
 };
 add_filter( 'pre_http_request', $filter, 10, 3 );
+wp_set_current_user( 1 );
+$_SERVER['HTTPS']          = 'on';
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_REQUEST['_wpnonce']      = wp_create_nonce( WebsiteController::ACTION );
+$_POST                     = wp_slash(
+	array(
+		'step'      => 'status',
+		'operation' => $operation,
+		'project'   => " $project\n",
+		'key'       => "\t$key ",
+	)
+);
+
+$halt = static function (): void {
+	throw new RuntimeException( 'ajax_complete' );
+};
+$stop = static fn (): Closure => $halt;
+add_filter( 'wp_doing_ajax', '__return_true' );
+add_filter( 'wp_die_ajax_handler', $stop, PHP_INT_MAX );
+ob_start();
+try {
+	$controller->handle();
+} catch ( RuntimeException $exception ) {
+	$check( 'ajax_complete' === $exception->getMessage(), 'website status returned a JSON response' );
+}
+$ajax = json_decode( (string) ob_get_clean(), true );
+remove_filter( 'wp_die_ajax_handler', $stop, PHP_INT_MAX );
+remove_filter( 'wp_doing_ajax', '__return_true' );
+$check( 'propose' === ( $ajax['data']['next'] ?? '' ) && 0 === $writes, 'the verification form preserves punctuation in the credential' );
 $pasted = $controller->run( 'status', $operation, " $project\n", "\t$key " );
 $check( 'propose' === $pasted['next'] && 0 === $writes, 'pasted credentials tolerate surrounding whitespace' );
 $check( $controller->run( 'status', $operation, $project, $key . ' invalid' )['error'], 'internal whitespace in credentials is rejected' );

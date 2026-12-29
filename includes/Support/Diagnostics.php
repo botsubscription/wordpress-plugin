@@ -7,6 +7,8 @@ namespace BotSubscription\Checkout\Support;
 use BotSubscription\Checkout\Auth\LoginReadiness;
 use BotSubscription\Checkout\Config\ApiConfiguration;
 use BotSubscription\Checkout\Config\PluginConfiguration;
+use BotSubscription\Checkout\Frontend\PortalPages;
+use BotSubscription\Checkout\Frontend\Renderer;
 use BotSubscription\Checkout\Security\SecretProtector;
 use BotSubscription\Checkout\Storage\AttemptRepository;
 use BotSubscription\Checkout\Storage\OptionRepository;
@@ -33,6 +35,7 @@ final class Diagnostics {
 	public function snapshot(): array {
 		$settings = $this->options->all();
 		$login    = ( new LoginReadiness( $this->options ) )->status();
+		$page     = $this->checkout_page( (int) $settings['checkout_page_id'] );
 
 		return array(
 			'report_version'  => 5,
@@ -58,7 +61,7 @@ final class Diagnostics {
 				'project_configured'       => '' !== (string) $settings['project_id'],
 				'credential_configured'    => '' !== (string) $settings['api_key'],
 				'webhook_configured'       => '' !== (string) $settings['webhook_id'] && '' !== (string) $settings['webhook_secret'],
-				'checkout_page_configured' => (int) $settings['checkout_page_id'] > 0,
+				'checkout_page_configured' => $page['configured'],
 				'debug_enabled'            => (bool) $settings['debug_enabled'],
 				'delete_on_uninstall'      => (bool) $settings['delete_on_uninstall'],
 				'attempt_retention_days'   => (int) $settings['attempt_retention_days'],
@@ -83,7 +86,7 @@ final class Diagnostics {
 				'attempt_status_counts'                    => $this->attempts->status_counts(),
 				'webhook_status_counts'                    => $this->events->status_counts(),
 			),
-			'checkout_page'   => $this->checkout_page( (int) $settings['checkout_page_id'] ),
+			'checkout_page'   => $page,
 			'login_readiness' => array(
 				'code'                => $login['code'],
 				'blocked'             => $login['blocked'],
@@ -107,7 +110,7 @@ final class Diagnostics {
 	 * @return array<string, bool|int|string>
 	 */
 	private function checkout_page( int $page_id ): array {
-		if ( $page_id <= 0 || 'page' !== get_post_type( $page_id ) || 'trash' === get_post_status( $page_id ) ) {
+		if ( $page_id <= 0 || PortalPages::posts_page_id() === $page_id || 'page' !== get_post_type( $page_id ) || 'trash' === get_post_status( $page_id ) ) {
 			return array(
 				'configured'    => false,
 				'id'            => 0,
@@ -119,15 +122,15 @@ final class Diagnostics {
 			);
 		}
 
-		$content = (string) get_post_field( 'post_content', $page_id );
+		$format = Renderer::checkout_format( (string) get_post_field( 'post_content', $page_id, 'raw' ) );
 
 		return array(
 			'configured'    => true,
 			'id'            => $page_id,
 			'url'           => (string) get_permalink( $page_id ),
 			'status'        => (string) get_post_status( $page_id ),
-			'has_block'     => has_block( 'botsubscription/checkout', $content ),
-			'has_shortcode' => has_shortcode( $content, 'botsubscription_checkout' ),
+			'has_block'     => 'block' === $format,
+			'has_shortcode' => 'shortcode' === $format,
 			'auto_render'   => true,
 		);
 	}

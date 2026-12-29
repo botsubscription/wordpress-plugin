@@ -84,7 +84,8 @@ status, so an expired login must be renewed first. When a customer chooses to
 log in for that check, the attempt identifier and the return result stay in
 tab storage until the next page load.
 
-The opaque checkout cookie uses the attempt retention period in effect when
+On multisite, each site uses a separate checkout cookie name. The opaque
+checkout cookie uses the attempt retention period in effect when
 it is issued, bounded to 4–30 days. BotSubscription can expire or revoke login
 independently. Payment status reads have a separate allowance of 60 requests
 per minute per browser session.

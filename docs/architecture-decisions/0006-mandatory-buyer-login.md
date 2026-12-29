@@ -38,9 +38,12 @@ the exact redirect origin and end-user User-Agent.
 - WordPress stores a keyed hash of the BotSubscription customer identifier so
   an uncertain payment request cannot be replayed under a different customer.
   It does not store the plaintext platform identifier or profile.
-- Payment creation uses the customer JWT. The unrestricted project key remains
-  server-side and is used only for catalog/integration operations and
-  project-scoped payment-request reconciliation.
+- Browser payment reads and creation use the verified customer JWT. Before
+  serving a saved result, the handler checks the login with BotSubscription
+  after local permission and rate checks. WordPress can repeat permission
+  callbacks to generate response headers, so those checks stay local.
+- The unrestricted project key remains server-side for integration operations
+  and project-scoped background reconciliation.
 - A setup probe reads a random, well-formed nonexistent payment-request ID:
   `404 NOT_FOUND` proves the key passed unrestricted authorization, while
   `403 FORBIDDEN` rejects a scoped key that cannot reconcile.

@@ -62,7 +62,7 @@ final class UrlPolicy {
 	}
 
 	public function return_url( string $attempt_id, string $result ): string {
-		$page_id = (int) $this->options->all()['checkout_page_id'];
+		$page_id = ( new PortalPages( $this->options ) )->assigned()['checkout'];
 		$base    = $page_id > 0 ? get_permalink( $page_id ) : home_url( '/' );
 
 		if ( ! is_string( $base ) || '' === $base ) {
@@ -71,8 +71,8 @@ final class UrlPolicy {
 
 		return add_query_arg(
 			array(
-				'botsubscription_attempt' => $attempt_id,
-				'botsubscription_result'  => sanitize_key( $result ),
+				'botsubscription_attempt' => rawurlencode( $attempt_id ),
+				'botsubscription_result'  => rawurlencode( sanitize_key( $result ) ),
 			),
 			$base
 		);

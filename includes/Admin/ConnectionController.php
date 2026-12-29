@@ -7,6 +7,8 @@ namespace BotSubscription\Checkout\Admin;
 use BotSubscription\Checkout\Api\ApiException;
 use BotSubscription\Checkout\Api\Client;
 use BotSubscription\Checkout\Config\PluginConfiguration;
+use BotSubscription\Checkout\Frontend\PortalPages;
+use BotSubscription\Checkout\Frontend\Renderer;
 use BotSubscription\Checkout\Security\SecretProtector;
 use BotSubscription\Checkout\Storage\OptionRepository;
 use BotSubscription\Checkout\Storage\CustomerSessionRepository;
@@ -133,6 +135,8 @@ final class ConnectionController {
 		} catch ( ApiException $exception ) {
 			$this->logger->debug( 'webhook_test_failed', array( 'error_code' => $exception->error_code() ) );
 			$this->redirect( 'webhook_test_failed' );
+		} catch ( RuntimeException $exception ) {
+			$this->redirect( 'webhook_key_unreadable' );
 		}
 	}
 
@@ -153,6 +157,8 @@ final class ConnectionController {
 				$this->logger->debug( 'webhook_deletion_failed', array( 'error_code' => $exception->error_code() ) );
 				$this->redirect( 'webhook_deletion_failed' );
 			}
+		} catch ( RuntimeException $exception ) {
+			$this->redirect( 'webhook_key_unreadable' );
 		}
 
 		$settings['webhook_id']                            = '';
@@ -170,10 +176,10 @@ final class ConnectionController {
 	public function reconcile(): void {
 		$this->authorize( self::RECONCILE_ACTION );
 
-		$scheduled = wp_schedule_single_event( time() + 1, PluginConfiguration::RECONCILIATION_HOOK, array(), true );
+		$scheduled = wp_schedule_single_event( time() + 1, PluginConfiguration::RECONCILIATION_HOOK, array( 'manual' ), true );
 
 		if ( is_wp_error( $scheduled ) ) {
-			$this->redirect( 'reconciliation_failed' );
+			$this->redirect( 'duplicate_event' === $scheduled->get_error_code() ? 'reconciliation_queued' : 'reconciliation_failed' );
 		}
 
 		$this->redirect( 'reconciliation_scheduled' );
@@ -198,6 +204,9 @@ final class ConnectionController {
 
 	public function create_page(): void {
 		$this->authorize( self::CREATE_PAGE_ACTION );
+		if ( ! current_user_can( get_post_type_object( 'page' )->cap->create_posts ) ) {
+			wp_die( esc_html__( 'You are not allowed to create pages.', 'botsubscription' ) );
+		}
 
 		$settings = $this->options->all();
 		$page_id  = (int) $settings['checkout_page_id'];
@@ -230,7 +239,7 @@ final class ConnectionController {
 
 		$page_id = (int) $this->options->all()['checkout_page_id'];
 
-		if ( $page_id <= 0 || 'page' !== get_post_type( $page_id ) || 'trash' === get_post_status( $page_id ) ) {
+		if ( $page_id <= 0 || PortalPages::posts_page_id() === $page_id || 'page' !== get_post_type( $page_id ) || 'trash' === get_post_status( $page_id ) ) {
 			$this->redirect( 'checkout_design_page_missing' );
 		}
 
@@ -238,18 +247,21 @@ final class ConnectionController {
 			$this->redirect( 'checkout_design_forbidden' );
 		}
 
-		$content = (string) get_post_field( 'post_content', $page_id );
+		$content = (string) get_post_field( 'post_content', $page_id, 'raw' );
+		$format  = Renderer::checkout_format( $content );
 
-		if ( ! has_block( 'botsubscription/checkout', $content ) ) {
-			if ( has_shortcode( $content, 'botsubscription_checkout' ) ) {
+		if ( 'block' !== $format ) {
+			if ( 'shortcode' === $format ) {
 				$this->redirect( 'checkout_design_shortcode' );
 			}
 
 			$separator = '' === trim( $content ) ? '' : "\n\n";
 			$updated   = wp_update_post(
-				array(
-					'ID'           => $page_id,
-					'post_content' => $content . $separator . '<!-- wp:botsubscription/checkout /-->',
+				wp_slash(
+					array(
+						'ID'           => $page_id,
+						'post_content' => $content . $separator . '<!-- wp:botsubscription/checkout /-->',
+					)
 				),
 				true
 			);

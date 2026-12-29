@@ -4,6 +4,28 @@ All notable changes to BotSubscription for WordPress are recorded here. Releases
 semantic version numbers; unreleased changes are collected under an
 `Unreleased` heading before the next version is cut.
 
+## 1.0.2
+
+- Verify the customer's login with BotSubscription before returning any saved payment details. Use the customer's own credentials to check payment status from the browser.
+- Stop payment recovery when the account becomes unavailable. Keep uncertain payments available for reconciliation if a retry is denied.
+- Restrict browser reads of checkout data to the site's origin and disable CORS and JSONP for the checkout REST routes.
+- Validate payment return parameters and preserve the full checkout URL through sign-in and Paddle redirects.
+- Limit payment return handling to assigned pages and identify recurring plans before payment.
+- Let buyers change a saved method rejected locally before a new top-up starts. Keep uncertain retries tied to the original payment.
+- Preserve draft assignments, synced patterns and existing page content when configuring checkout. Check page permissions and exclude the WordPress posts page.
+- Apply account page changes when publishing missing pages and schedule manual payment checks independently of the hourly task.
+- Explain how to handle an unreadable API key when testing or removing a webhook.
+- Preserve local activation when rejecting network activation. Honor each site's uninstall preference on multisite.
+- Use a separate checkout cookie for each multisite storefront. Existing multisite buyers must sign in again and may need help checking payments started before the update.
+- Require WordPress debug logging for diagnostic log entries and clarify cookie lifetime and sign-in service terms.
+- Protect an active installation when deleting another copy of the plugin. Keep checkout visible when a theme shows an excerpt first.
+- Keep billing edits during a local rate limit and allow a fresh hosted plan submission after a confirmed validation failure.
+- Localize subscription and invoice labels and report synced checkout patterns in diagnostics.
+- Keep the top-up button disabled during the retry delay. Treat escaped shortcode examples as text when detecting checkout content.
+- Preserve ordinary page anchors during sign-in and release the matching top-up key after a recovered payment reaches a confirmed terminal state.
+- Send signed-in customers back to Balance after a failed, cancelled or expired top-up.
+- Show sign-in as unavailable without project credentials and track webhook delivery separately for each registration.
+
 ## 1.0.1
 
 - Show a payment only to the signed-in customer who started it. Logging out, an expired login or another customer on the same browser no longer reveals an open payment.

@@ -131,7 +131,9 @@ $assert( 201 === $response->get_status() && 'balance' === ( $topup_view['request
 $assert( 'redirect' === ( $topup_view['action']['type'] ?? '' ) && 1 === count( $topup_calls ), 'top-up exposes a hosted action after exactly one upstream creation' );
 $assert( '12.5' === $topup_calls[0]['body']['amount'] && false === $topup_calls[0]['body']['save_payment_method'], 'top-up canonicalizes decimal amount without silently enabling saving' );
 $topup_attempt = $topup_view['attempt_id'];
-$assert( $lookup( $topup_request( $topup_key )->get_json_params() )->get_data()['data'] === $topup_view && 1 === count( $topup_calls ), 'lookup recovers the top-up without charging again' );
+$topup_lookup  = $lookup( $topup_request( $topup_key )->get_json_params() )->get_data()['data'];
+$assert( is_int( $topup_lookup['poll_after'] ) && $topup_lookup['poll_after'] >= 1 && $topup_lookup['poll_after'] <= $topup_view['poll_after'], 'top-up lookup reports the remaining polling delay' );
+$assert( array_replace( $topup_lookup, array( 'poll_after' => $topup_view['poll_after'] ) ) === $topup_view && 1 === count( $topup_calls ), 'lookup recovers the top-up without charging again' );
 $topup_row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $topup_attempt ), ARRAY_A );
 $assert( 'balance' === $topup_row['request_type'] && null === $topup_row['plan_id'], 'balance attempts persist their operation without a fabricated plan' );
 $assert( null === $topup_row['request_payload'], 'accepted top-up clears the temporary request payload' );
@@ -149,6 +151,8 @@ $response = rest_do_request( $attempt_request( $topup_key ) );
 $assert( 409 === $response->get_status() && 1 === count( $topup_calls ), 'a balance idempotency key cannot be reused for a plan purchase' );
 $response = rest_do_request( $topup_request( wp_generate_uuid4(), array( 'payment_method_id' => 'd0000000-0000-4000-8000-000000000088' ) ) );
 $assert( 422 === $response->get_status() && 1 === count( $topup_calls ), 'a saved method absent from the customer list cannot fund a top-up' );
+$assert( true === ( $response->get_data()['data']['method_rejected_before_submission'] ?? null ), 'a locally rejected saved method must be distinguishable from a submitted payment' );
+$assert( ! isset( $response->get_data()['data']['hosted_plan_rejected'] ), 'a rejected top-up cannot release a plan attempt' );
 foreach ( array( 1.5, '-1', '0', '10000.000000000000000001', '1.1234567890123456789', '1e2', array() ) as $invalid_amount ) {
 	$response = rest_do_request( $topup_request( wp_generate_uuid4(), array( 'amount' => $invalid_amount ) ) );
 	$assert( 422 === $response->get_status() && 1 === count( $topup_calls ), 'invalid top-up decimal amounts cannot reach payment creation' );
@@ -198,13 +202,13 @@ add_filter( 'pre_http_request', $filter, 10, 3 );
 
 $balance_recovery_mode   = 'pending';
 $balance_recovery_id     = $topup_row['upstream_id'];
-$balance_recovery_filter = static function ( $preempt, array $args, string $url ) use ( $filter, $http_response, $assert, $project_id, $merchant_id, $api_key, $balance_recovery_id, &$balance_recovery_mode ) {
+$balance_recovery_filter = static function ( $preempt, array $args, string $url ) use ( $filter, $http_response, $assert, $project_id, $merchant_id, $customer_token, $balance_recovery_id, &$balance_recovery_mode ) {
 	$path = (string) wp_parse_url( $url, PHP_URL_PATH );
 	$base = '/v2/projects/' . $project_id . '/payment-requests/' . $balance_recovery_id;
 	if ( ! in_array( $path, array( $base, $base . '/cancel' ), true ) ) {
 		return $filter( $preempt, $args, $url );
 	}
-	$assert( 'GET' === $args['method'] && $base === $path && ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $api_key, 'balance recovery only reads payment status' );
+	$assert( 'GET' === $args['method'] && $base === $path && ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'balance recovery reads payment status with the owning customer credential' );
 	$assert( empty( $args['body'] ) && ! wp_parse_url( $url, PHP_URL_QUERY ), 'balance recovery cannot supply new payment amounts or ownership selectors' );
 	if ( 'get_timeout' === $balance_recovery_mode ) {
 		return new WP_Error( 'http_request_failed', 'Synthetic balance status timeout' );

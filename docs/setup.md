@@ -1,5 +1,10 @@
 # Setup
 
+On multisite, activate BotSubscription on each site separately. Avoid
+network activation, including the WP-CLI network activation command, which
+can deactivate an existing site installation before WordPress checks
+whether the plugin supports network activation.
+
 ## Direct local API for development
 
 When the backend runs on the same machine or network namespace as WordPress,
@@ -56,7 +61,7 @@ payment environment and a payment-request capability probe. The probe reads a ra
 nonexistent ID: HTTP 404 confirms unrestricted project reconciliation access,
 while HTTP 403 rejects a restricted key. Only a pair that passes every stage is
 protected and saved. The key becomes write-only
-afterward; **Connected and verified** and **An API key is saved securely**
+afterward; **API credentials passed the last connection check** and **An API key is saved securely**
 confirm its state without displaying it. Both credential fields are then
 read-only, and the settings handler rejects replacement values even if a request
 bypasses the disabled controls.
@@ -145,7 +150,10 @@ verification completes.
 Route HTTPS GET requests for `/.well-known/botsubscription-redirect-proof`
 at the domain root to this WordPress installation. Preserve the query
 string, bypass caches and avoid redirects. This is especially important
-for subdirectory installs and hosts that block dot directories. The URL
+for subdirectory installs and hosts that block dot directories. On path-based
+multisite, requests to the shared domain root usually reach the main site.
+Each site stores its own proof. Give the subsite a dedicated subdomain or
+mapped domain so it can answer verification requests directly. The URL
 must remain reachable for future checks. A request without a nonce returns
 404. An `UNAVAILABLE` status is a failed read and never establishes readiness.
 Contact support if it persists.
@@ -177,7 +185,11 @@ encrypted in WordPress and is never visible in page source or browser storage.
 Publish the checkout page first. Under **BotSubscription → Account
 pages**, select an existing page for each section and save, or choose **Publish
 missing account pages**. This creates a separate WordPress page for each
-unassigned section. Existing assignments keep their content and status.
+unassigned section using the selections submitted with the form. To leave a
+section on the checkout page, choose **Use checkout page** and **Save account
+pages**. Publishing missing pages creates a new page for that selection.
+Existing pages keep their content and status. The WordPress posts page is
+an archive and cannot serve as a checkout or account page.
 Automatic WordPress page lists show checkout and omit the assigned account
 pages. Signed-in customers can see Memberships, Payment methods, Payment
 history and Balance in the portal menu. Balance links to the full balance
@@ -252,7 +264,7 @@ future renewals; customers must confirm removal explicitly.
 After a new project/key pair passes verification and is saved, the plugin
 registers its WordPress REST webhook automatically and protects the returned
 signing secret. If that step fails, the verified credentials remain saved and
-**BotSubscription > System health** displays **Retry webhook registration**. **Send test webhook**
+**BotSubscription > System health** displays **Retry webhook registration now**. **Send test webhook**
 requests a synthetic upstream delivery after registration succeeds.
 
 The webhook URL must be publicly reachable for end-to-end event delivery.

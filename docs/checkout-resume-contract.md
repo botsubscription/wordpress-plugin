@@ -1,6 +1,6 @@
 # Hosted checkout recovery
 
-Contract revision 6. Payment creation supplies the hosted `payment_url`.
+Contract revision 7. Payment creation supplies the hosted `payment_url`.
 The project payment status endpoint can omit that URL. WordPress retains
 the encrypted redirect while the same payment and provider remain pending.
 Authorization, an explicit null URL or a terminal state removes the previous
@@ -18,10 +18,14 @@ of an uncertain submission retain its original key and request body.
 
 ## Expired login
 
-A status read needs the customer who started the payment. When the login
-expired during payment or polling, checkout stops checking and asks the buyer
-to log in. Choosing to log in keeps the attempt identifier and return result
-in tab storage. The next page load removes them. Only a login callback uses
+A status read needs the customer who started the payment. WordPress checks
+the current login with BotSubscription even for a terminal payment or a
+read during the polling delay. A failed login check withholds the saved
+result. If the account is unavailable, the browser stops recovery.
+
+When a login expires during payment or polling, checkout stops checking
+and asks the buyer to log in. Choosing to log in keeps the attempt identifier
+and return result in tab storage. The next page load removes them. Only a login callback uses
 them, so the same customer returns to the payment while an ordinary visit
 starts at plan selection. A different customer sees that the payment was not
 found. Once another customer has logged in on the browser, the first customer
@@ -33,8 +37,9 @@ still record its result.
 The browser can check the original form at the same-origin WordPress route
 `POST /botsubscription-checkout/v1/attempts/lookup`. The request uses the
 unchanged submission body and session CSRF proof. It must match the current
-project, unexpired local customer session, customer, operation and original
-request fingerprint. Only a matching stored result can continue checkout.
+project, browser session, customer, operation and original request fingerprint.
+WordPress verifies the login with BotSubscription before returning a stored
+result or reporting that the submission is still in progress.
 HTTP 202 with `data.waiting` means the result is not yet available. Lookup
 never starts a payment, calls the provider or triggers reconciliation.
 

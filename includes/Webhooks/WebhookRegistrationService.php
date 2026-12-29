@@ -98,6 +98,7 @@ final class WebhookRegistrationService {
 
 		$settings['webhook_id']                            = $webhook_id;
 		$settings['webhook_auto_repair']                   = true;
+		$settings['last_webhook_at']                       = '';
 		$settings['last_webhook_registration_at']          = gmdate( 'c' );
 		$settings['last_webhook_registration_code']        = 'OK';
 		$settings['last_webhook_registration_http_status'] = $response->status();

@@ -9,6 +9,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 $botsubscription_checkout_can_check = $has_api_key && $this->is_uuid( (string) $settings['project_id'] );
+$botsubscription_checkout_can_login = $botsubscription_checkout_can_check && ! $login_status['blocked'];
 $botsubscription_checkout_updates   = $webhook_registered
 	? __( 'BotSubscription notifies this site when a payment changes.', 'botsubscription' )
 	: __( 'This site checks payment status on a schedule.', 'botsubscription' );
@@ -45,7 +46,7 @@ $botsubscription_checkout_updates   = $webhook_registered
 				<?php esc_html_e( 'Customer sign-in', 'botsubscription' ); ?>
 				<span><?php esc_html_e( 'Discord or Telegram sign-in on the checkout page.', 'botsubscription' ); ?></span>
 			</dt>
-			<dd class="<?php echo $login_status['blocked'] ? 'is-attention' : 'is-ok'; ?>"><?php echo $login_status['blocked'] ? esc_html__( 'Unavailable', 'botsubscription' ) : esc_html__( 'Enabled', 'botsubscription' ); ?></dd>
+			<dd class="<?php echo $botsubscription_checkout_can_login ? 'is-ok' : 'is-attention'; ?>"><?php echo $botsubscription_checkout_can_login ? esc_html__( 'Enabled', 'botsubscription' ) : esc_html__( 'Unavailable', 'botsubscription' ); ?></dd>
 		</div>
 		<div>
 			<dt>

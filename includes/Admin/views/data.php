@@ -33,6 +33,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 			<th scope="row"><?php esc_html_e( 'Debug logging', 'botsubscription' ); ?></th>
 			<td>
 				<label><input name="debug_enabled" type="checkbox" value="1" <?php checked( (bool) $settings['debug_enabled'] ); ?>> <?php esc_html_e( 'Write redacted diagnostics to the WordPress debug log', 'botsubscription' ); ?></label>
+				<p class="description"><?php esc_html_e( 'Logging requires both WP_DEBUG and WP_DEBUG_LOG to be enabled.', 'botsubscription' ); ?></p>
 				<p class="description"><?php esc_html_e( 'Leave off unless you are investigating a problem.', 'botsubscription' ); ?></p>
 			</td>
 		</tr>

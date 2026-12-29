@@ -20,20 +20,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 		<tr>
 			<th scope="row"><label for="botsubscription-checkout-page"><?php esc_html_e( 'Page', 'botsubscription' ); ?></label></th>
 			<td>
-				<?php
-				wp_dropdown_pages(
-					array(
-						'id'                => 'botsubscription-checkout-page',
-						'name'              => 'checkout_page_id',
-						'selected'          => (int) $settings['checkout_page_id'],
-						'show_option_none'  => esc_html__( 'Select a page', 'botsubscription' ),
-						'option_none_value' => '0',
-					)
-				);
-				?>
+				<select id="botsubscription-checkout-page" name="checkout_page_id">
+					<option value="0"><?php esc_html_e( 'Select a page', 'botsubscription' ); ?></option>
+					<?php foreach ( $this->page_choices( $settings['account_page_ids'], array( $page_id ) ) as $botsubscription_checkout_id => $botsubscription_checkout_title ) : ?>
+						<option value="<?php echo esc_attr( (string) $botsubscription_checkout_id ); ?>"<?php selected( $page_id, $botsubscription_checkout_id ); ?>><?php echo esc_html( $botsubscription_checkout_title ); ?></option>
+					<?php endforeach; ?>
+				</select>
 				<p class="description"><?php esc_html_e( 'The checkout is added automatically to the selected page. An existing BotSubscription Checkout block or shortcode is detected and will not be duplicated.', 'botsubscription' ); ?></p>
-				<?php if ( $page_is_valid ) : ?>
-					<p><a href="<?php echo esc_url( (string) get_edit_post_link( $page_id, '' ) ); ?>"><?php esc_html_e( 'Edit page content', 'botsubscription' ); ?></a></p>
+				<?php if ( '' !== $page_edit_url ) : ?>
+					<p><a href="<?php echo esc_url( $page_edit_url ); ?>"><?php esc_html_e( 'Edit page content', 'botsubscription' ); ?></a></p>
 				<?php endif; ?>
 				<?php if ( $page_is_valid && 'publish' === get_post_status( $page_id ) ) : ?>
 					<details>
@@ -41,7 +36,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 						<p class="description"><?php esc_html_e( 'Copy a link to send customers directly to that section. Each customer signs in to their own account.', 'botsubscription' ); ?></p>
 						<ul>
 							<?php foreach ( Renderer::portal_pages() as $botsubscription_checkout_slug => $botsubscription_checkout_label ) : ?>
-								<li><a href="<?php echo esc_url( $links[ $botsubscription_checkout_slug ] ?? add_query_arg( 'bs_page', $botsubscription_checkout_slug, $page_url ) ); ?>"><?php echo esc_html( $botsubscription_checkout_label ); ?></a></li>
+								<li><a href="<?php echo esc_url( $links[ $botsubscription_checkout_slug ] ?? add_query_arg( 'bs_page', rawurlencode( $botsubscription_checkout_slug ), $page_url ) ); ?>"><?php echo esc_html( $botsubscription_checkout_label ); ?></a></li>
 							<?php endforeach; ?>
 						</ul>
 					</details>
@@ -73,25 +68,27 @@ if ( ! defined( 'ABSPATH' ) ) {
 	</table>
 	<?php submit_button( __( 'Save checkout settings', 'botsubscription' ) ); ?>
 </form>
-<?php if ( ! $page_is_valid ) : ?>
+<?php if ( ! $page_is_valid && ( 0 === $page_id || $page_id !== $posts_page_id ) && current_user_can( get_post_type_object( 'page' )->cap->create_posts ) ) : ?>
 	<?php $this->action_form( ConnectionController::CREATE_PAGE_ACTION, __( 'Create draft checkout page', 'botsubscription' ), 'secondary' ); ?>
 <?php endif; ?>
 <section class="bs-admin-card">
 	<h2 id="botsubscription-design"><?php esc_html_e( 'Checkout design', 'botsubscription' ); ?></h2>
 	<?php if ( ! $page_is_valid ) : ?>
 		<p><?php esc_html_e( 'Select or create a checkout page before editing its design.', 'botsubscription' ); ?></p>
-	<?php elseif ( $has_checkout_block ) : ?>
+	<?php elseif ( '' === $page_edit_url ) : ?>
+		<p><?php esc_html_e( 'Ask a page editor to update the checkout design.', 'botsubscription' ); ?></p>
+	<?php elseif ( 'block' === $checkout_format ) : ?>
 		<div class="notice notice-success inline">
 			<p><strong><?php esc_html_e( 'The selected page contains an editable BotSubscription Checkout block.', 'botsubscription' ); ?></strong></p>
 			<p><?php esc_html_e( 'Open the block editor, select the checkout block, and use the block sidebar and Styles controls for color, background, spacing, typography, border, width, compact layout, title visibility, and additional CSS classes.', 'botsubscription' ); ?></p>
 		</div>
-		<p><a class="button button-primary" href="<?php echo esc_url( (string) get_edit_post_link( $page_id, '' ) ); ?>"><?php esc_html_e( 'Open checkout design editor', 'botsubscription' ); ?></a></p>
-	<?php elseif ( $has_checkout_shortcode ) : ?>
+		<p><a class="button button-primary" href="<?php echo esc_url( $page_edit_url ); ?>"><?php esc_html_e( 'Open checkout design editor', 'botsubscription' ); ?></a></p>
+	<?php elseif ( 'shortcode' === $checkout_format ) : ?>
 		<div class="notice notice-warning inline">
 			<p><strong><?php esc_html_e( 'This page uses the checkout shortcode.', 'botsubscription' ); ?></strong></p>
 			<p><?php esc_html_e( 'Shortcodes support compact and title options but do not expose the visual block controls. Replace the shortcode with the BotSubscription Checkout block in the page editor to customize the visual design.', 'botsubscription' ); ?></p>
 		</div>
-		<p><a class="button button-secondary" href="<?php echo esc_url( (string) get_edit_post_link( $page_id, '' ) ); ?>"><?php esc_html_e( 'Open page editor', 'botsubscription' ); ?></a></p>
+		<p><a class="button button-secondary" href="<?php echo esc_url( $page_edit_url ); ?>"><?php esc_html_e( 'Open page editor', 'botsubscription' ); ?></a></p>
 	<?php else : ?>
 		<div class="notice notice-info inline">
 			<p><strong><?php esc_html_e( 'The checkout is currently injected automatically, so it is not visible as an editable block in the page editor.', 'botsubscription' ); ?></strong></p>

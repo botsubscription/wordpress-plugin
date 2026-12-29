@@ -98,15 +98,16 @@ using a site key as buyer identity; subscribing to another buyer's live room;
 reading a payment left open by an earlier customer of a shared browser.
 
 **Controls:** one configured project boundary; strict UUID/string validation;
-fixed upstream routes; customer JWT required for customer-visible plans and
-payment creation; project key limited to integration operations and
+fixed upstream routes; customer JWT required for customer-visible plans,
+payment creation and interactive status checks; project key limited to integration operations and
 project-scoped reconciliation; setup rejection of project keys that cannot
 reconcile; no caller-supplied user identity; local attempts bound to one-way
 opaque-session and keyed customer hashes; constant-time ownership comparisons;
 status reads and login carry-over limited to the signed-in customer and the
 connected project; REST permission callbacks that check the browser session,
 CSRF token, customer login or webhook signature before a handler runs, with
-handlers repeating the check; uncertain creation cannot replay under another
+handlers verifying the current login upstream before lookup or status,
+including cached and terminal results; uncertain creation cannot replay under another
 customer; upstream response project, plan, merchant-account, and
 payment-request identifiers checked before use.
 
@@ -178,6 +179,13 @@ exchange binding; same-origin public mutation policy; non-guessable attempt IDs;
 SameSite, Secure, HttpOnly cookies for any WordPress-owned opaque session
 identifier; bind attempts to the opaque local session and configured project;
 limit each session to ten creation requests per ten-minute window.
+
+Browser reads of checkout, login context and payment status reject foreign
+origins and cross-origin Fetch Metadata, including same-site subdomains.
+When Origin is absent, a supplied Referer must match the site. Same-origin
+GET requests can omit both headers. The checkout REST namespace disables
+JSONP and removes WordPress CORS headers on ordinary responses, errors and
+preflight requests. Other namespaces retain their normal behavior.
 
 ### XSS and unsafe content
 

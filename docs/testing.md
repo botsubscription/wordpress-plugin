@@ -6,6 +6,14 @@ CSRF, rate-limit backoff, teardown and timeout exhaustion. The WordPress
 suite also checks that lookup makes no upstream payment call and that
 Support shows the step durations without customer details.
 
+The payment access cases exercise upstream revocation, login renewal,
+blocked accounts, ambiguous payment denials and recovery after a denied
+creation retry. HTTP checks cover checkout CORS and JSONP, core REST
+headers, requests with no referrer and payment returns on plain and pretty
+permalinks. The OAuth and Paddle checks parse the outer query and compare
+the complete nested return URL.
+
+
 ## Website verification
 
 The integration suite uses synthetic WordPress HTTP responses to check
@@ -341,7 +349,12 @@ child-theme template and hook
 extension points, conditional assets, checkout provider actions,
 idempotency, encrypted recovery, webhook signatures/replay/order, polling,
 manual and scheduled reconciliation, retention, deactivation, and both
-uninstall policies.
+uninstall policies. The final step converts the disposable installation to
+multisite and checks that rejecting network activation leaves the local
+installation active. With both sites active, rotating the checkout cookie
+on either site must preserve the other site's session. One site retains
+its data on uninstall while the other removes it.
+Both sites must lose the plugin capability and scheduled events.
 
 ```sh
 tests/integration/run-wordpress.sh

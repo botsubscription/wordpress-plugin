@@ -54,15 +54,16 @@ final class WebsiteController {
 			wp_send_json_error( null, 403 );
 		}
 		check_ajax_referer( self::ACTION, '_wpnonce' );
-		$input = array();
-		foreach ( array( 'step', 'operation', 'project', 'key', 'confirm_replace', 'replace_host' ) as $field ) {
-			// Reject malformed bytes instead of rewriting a project key or confirmation.
-			$pattern = in_array( $field, array( 'project', 'key' ), true ) ? '/^[ \t\r\n]*[!-~]{0,512}[ \t\r\n]*$/D' : '/^[!-~]{0,512}$/D';
-			$value   = filter_var( wp_unslash( $_POST[ $field ] ?? '' ), FILTER_VALIDATE_REGEXP, array( 'options' => array( 'regexp' => $pattern ) ) );
-			if ( false === $value ) {
-				wp_send_json_success( $this->failure( __( 'Check the website verification fields for invalid characters.', 'botsubscription' ) ) );
-			}
-			$input[ $field ] = $value;
+		// Printable punctuation is part of the credential. Reject invalid bytes without rewriting the key.
+		$input        = array();
+		$input['key'] = filter_var( wp_unslash( $_POST['key'] ?? '' ), FILTER_VALIDATE_REGEXP, array( 'options' => array( 'regexp' => '/^[ \t\r\n]*[!-~]{0,512}[ \t\r\n]*$/D' ) ) );
+		foreach ( array( 'step', 'operation', 'project', 'confirm_replace', 'replace_host' ) as $field ) {
+			$value           = filter_var( wp_unslash( $_POST[ $field ] ?? '' ), FILTER_SANITIZE_FULL_SPECIAL_CHARS );
+			$pattern         = 'project' === $field ? '/^[ \t\r\n]*[a-z0-9-]{0,36}[ \t\r\n]*$/iD' : '/^[a-z0-9._-]{0,512}$/iD';
+			$input[ $field ] = is_string( $value ) && preg_match( $pattern, $value ) ? $value : false;
+		}
+		if ( in_array( false, $input, true ) ) {
+			wp_send_json_success( $this->failure( __( 'Check the website verification fields for invalid characters.', 'botsubscription' ) ) );
 		}
 		wp_send_json_success(
 			$this->run(

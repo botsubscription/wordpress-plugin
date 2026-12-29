@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace BotSubscription\Checkout\Auth;
 
 use BotSubscription\Checkout\Config\ApiConfiguration;
+use BotSubscription\Checkout\Frontend\PortalPages;
 use BotSubscription\Checkout\Security\LocalDevelopment;
 use BotSubscription\Checkout\Storage\OptionRepository;
 use RuntimeException;
@@ -21,7 +22,7 @@ final class LoginReadiness {
 	}
 
 	public function return_url(): string {
-		$page_id = (int) $this->options->all()['checkout_page_id'];
+		$page_id = ( new PortalPages( $this->options ) )->assigned()['checkout'];
 		$url     = $page_id > 0 && 'page' === get_post_type( $page_id ) && 'publish' === get_post_status( $page_id ) ? get_permalink( $page_id ) : false;
 		return is_string( $url ) ? $url : '';
 	}

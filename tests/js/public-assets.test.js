@@ -29,9 +29,10 @@ test('remote content is rendered as text and never injected as HTML', () => {
 });
 
 test('OAuth callback material is consumed once without browser token storage', () => {
-	assert.match(checkout, /new URLSearchParams\(window\.location\.hash\.slice\(1\)\)/);
-	assert.match(checkout, /values\.has\('message'\)/);
-	assert.doesNotMatch(checkout, /values\.get\('message'\)/);
+	assert.match(checkout, /fragment = window\.location\.hash\.slice\(1\)/);
+	assert.match(checkout, /new URLSearchParams\(fragment\)/);
+	assert.match(checkout, /assigned\.has\('message'\)/);
+	assert.doesNotMatch(checkout, /\.get\('message'\)/);
 	assert.match(checkout, /window\.history\.replaceState\([^;]+window\.location\.pathname \+ window\.location\.search\)/);
 	assert.match(checkout, /this\.request\('\/auth\/exchange'/);
 	assert.match(checkout, /this\.request\('\/auth\/login'/);

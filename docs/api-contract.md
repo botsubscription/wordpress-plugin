@@ -414,8 +414,18 @@ project key may read any request in its own project and is the WordPress
 reconciliation credential. A restricted key receives HTTP 403. A customer JWT
 may read only its own requests; another customer's ID returns 401 and an
 unknown ID returns 404. The central non-project route does not accept project
-keys. WordPress also enforces opaque browser-session ownership and a keyed
-customer hash for uncertain creation replay. The documented status set is:
+keys.
+
+WordPress verifies the customer session before an interactive lookup or status
+read and checks the browser, project and keyed customer hash. A due status
+read uses the current customer JWT, including any token renewed during that
+check. On a payment 401, WordPress rechecks the login once. A revoked login
+requires authentication again. A valid login with a denied payment gets the
+same local 404 as a missing payment. A failed session check returns its error
+without a saved payment action. These outcomes leave the payment available
+for background reconciliation.
+
+The documented statuses are
 
 - `pending`
 - `authorized`

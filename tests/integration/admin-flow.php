@@ -409,6 +409,28 @@ $render_admin = static function ( string $section = 'health' ) use ( $protector 
 	return (string) ob_get_clean();
 };
 
+if ( 'verify_proof_routing' === $operation ) {
+	$_SERVER['HTTPS'] = 'on';
+	$core_url         = static fn() => 'https://example.org/wp/';
+	add_filter( 'site_url', $core_url );
+	foreach ( array( 'https://example.org/', 'https://shop.example.org/', 'https://example.net/', 'https://example.org/store/' ) as $home ) {
+		$public_url = static fn() => $home;
+		add_filter( 'home_url', $public_url );
+		$website    = $render_admin( 'website' );
+		remove_filter( 'home_url', $public_url );
+		$subdirectory = str_ends_with( $home, '/store/' );
+		$assert( str_contains( $website, 'data-bs-website' ), 'verification remains available regardless of routing' );
+		$assert( str_contains( $website, 'Verification uses the domain root.' ) === $subdirectory, 'only a non-root public home needs routing guidance' );
+		if ( $subdirectory ) {
+			$assert( str_contains( $website, is_multisite() ? 'own subdomain or mapped domain' : 'Ask your host to route' ), 'routing guidance reflects the site type' );
+		}
+	}
+	remove_filter( 'site_url', $core_url );
+	unset( $_SERVER['HTTPS'] );
+	WP_CLI::success( 'Website proof guidance follows the public home URL.' );
+	exit( 0 );
+}
+
 if ( 'verify_local_connection' === $operation ) {
 	$settings = ( new OptionRepository() )->all();
 	$markup   = $render_admin();
@@ -636,13 +658,28 @@ if ( 'verify_saved' === $operation ) {
 	wp_schedule_event( $overdue_at, 'hourly', PluginConfiguration::RECONCILIATION_HOOK );
 	$assert( str_contains( $repair(), 'schedules_restored' ), 'repair rejected an existing overdue task' );
 	$assert( wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK ) === $overdue_at, 'repair hid an overdue task by resetting its timestamp' );
-	$save_section = static function ( string $section, string $nonce_section ) use ( $assert ): string {
-		$action               = 'botsubscription_checkout_save_settings';
-		$_POST                = array(
+	$_REQUEST['_wpnonce'] = wp_create_nonce( ConnectionController::RECONCILE_ACTION );
+	foreach ( array( 'reconciliation_scheduled', 'reconciliation_queued' ) as $expected ) {
+		try {
+			do_action( 'admin_post_' . ConnectionController::RECONCILE_ACTION );
+			$fail( 'manual reconciliation did not redirect' );
+		} catch ( RuntimeException $exception ) {
+			$assert( AdminPage::url( 'health', $expected ) === $exception->getMessage(), 'manual reconciliation collided with another job' );
+		}
+	}
+	wp_clear_scheduled_hook( PluginConfiguration::RECONCILIATION_HOOK );
+	$assert( false === wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK ), 'manual checks masked missing hourly schedule' );
+	wp_clear_scheduled_hook( PluginConfiguration::RECONCILIATION_HOOK, array( 'manual' ) );
+	$save_section = static function ( string $section, string $nonce_section, ?int $page = null ) use ( $assert ): string {
+		$action = 'botsubscription_checkout_save_settings';
+		$_POST  = array(
 			'settings_section'       => $section,
 			'attempt_retention_days' => 19,
 			'project_id'             => wp_generate_uuid4(),
 		);
+		if ( null !== $page ) {
+			$_POST['checkout_page_id'] = (string) $page;
+		}
 		$_REQUEST['_wpnonce'] = wp_create_nonce( $action . '_' . $nonce_section );
 		try {
 			do_action( 'admin_post_' . $action );
@@ -657,8 +694,73 @@ if ( 'verify_saved' === $operation ) {
 	$assert( AdminPage::url( 'data', 'saved' ) === $save_section( 'data', 'data' ), 'data settings did not return to the correct page' );
 	$after_data = $options->all();
 	$assert( 19 === $after_data['attempt_retention_days'] && $after_data['hide_coupon_field'] && $settings['project_id'] === $after_data['project_id'], 'data settings affected the checkout or connection' );
+	$draft = wp_insert_post(
+		array(
+			'post_type'  => 'page',
+			'post_title' => 'Checkout draft',
+		)
+	);
+	$assert( $draft > 0 && AdminPage::url( 'checkout', 'saved' ) === $save_section( 'checkout', 'checkout', $draft ), 'could not assign draft' );
 	$assert( AdminPage::url( 'checkout', 'saved' ) === $save_section( 'checkout', 'checkout' ), 'checkout settings did not return to the correct page' );
 	$after_checkout = $options->all();
+	$assert( $draft === $after_checkout['checkout_page_id'], 'omitting the selection cleared a draft' );
+	$no_link   = static fn() => '';
+	add_filter( 'get_edit_post_link', $no_link );
+	$no_editor = $render_admin( 'checkout' );
+	remove_filter( 'get_edit_post_link', $no_link );
+	$assert( ! str_contains( $no_editor, 'href=""' ) && ! str_contains( $no_editor, ConnectionController::PREPARE_DESIGN_ACTION ) && str_contains( $no_editor, 'Ask a page editor' ), 'checkout offered an unavailable editor' );
+	$save_section( 'checkout', 'checkout', 0 );
+	$assert( 0 === $options->all()['checkout_page_id'], 'explicitly clearing the selection failed' );
+	$deny_pages = static function ( array $caps ): array {
+		unset( $caps['edit_pages'], $caps['edit_others_pages'] );
+		return $caps;
+	};
+	add_filter( 'user_has_cap', $deny_pages );
+	$assert( ! str_contains( $render_admin( 'checkout' ), ConnectionController::CREATE_PAGE_ACTION ), 'draft creation was offered without page permissions' );
+	$_REQUEST['_wpnonce'] = wp_create_nonce( ConnectionController::CREATE_PAGE_ACTION );
+	try {
+		do_action( 'admin_post_' . ConnectionController::CREATE_PAGE_ACTION );
+		$fail( 'draft creation did not stop' );
+	} catch ( RuntimeException $exception ) {
+		$assert( 'repair_denied' === $exception->getMessage(), 'draft creation ignored page permissions' );
+	}
+	$assert( AdminPage::url( 'checkout', 'checkout_design_forbidden' ) === $save_section( 'checkout', 'checkout', $draft ), 'checkout assignment ignored page permissions' );
+	remove_filter( 'user_has_cap', $deny_pages );
+	$posts = wp_insert_post(
+		array(
+			'post_type'   => 'page',
+			'post_status' => 'publish',
+			'post_title'  => 'Journal',
+		)
+	);
+	update_option( 'show_on_front', 'page' );
+	update_option( 'page_for_posts', $posts );
+	$assert( ! str_contains( $render_admin( 'checkout' ), '<option value="' . $posts . '"' ), 'posts index was selectable' );
+	$assert( AdminPage::url( 'checkout', 'invalid_page' ) === $save_section( 'checkout', 'checkout', $posts ), 'posts index was accepted as checkout' );
+	$after_checkout['checkout_page_id'] = $posts;
+	$options->save( $after_checkout );
+	$assert( str_contains( $render_admin( 'checkout' ), 'The WordPress posts page cannot' ), 'existing posts index assignment had no warning' );
+	update_option( 'page_for_posts', 0 );
+	update_option( 'show_on_front', 'posts' );
+	wp_delete_post( $posts, true );
+	$after_checkout['account_page_ids'] = array( 'billing' => $draft );
+	$after_checkout['checkout_page_id'] = 0;
+	$options->save( $after_checkout );
+	$assert( ! str_contains( $render_admin( 'checkout' ), '<option value="' . $draft . '"' ), 'an assigned account page was offered for checkout' );
+	wp_delete_post( $draft, true );
+	$broken            = $settings;
+	$broken['api_key'] = 'unreadable';
+	$options->save( $broken );
+	foreach ( array( ConnectionController::TEST_WEBHOOK_ACTION, ConnectionController::UNREGISTER_WEBHOOK_ACTION ) as $action ) {
+		$_REQUEST['_wpnonce'] = wp_create_nonce( $action );
+		try {
+			do_action( 'admin_post_' . $action );
+			$fail( 'webhook action must redirect after a key error' );
+		} catch ( RuntimeException $exception ) {
+			$assert( AdminPage::url( 'health', 'webhook_key_unreadable' ) === $exception->getMessage(), 'unreadable webhook credentials did not show a recovery notice' );
+		}
+		$assert( $broken === $options->all(), 'unreadable credentials changed the webhook registration' );
+	}
 	$assert( ! $after_checkout['hide_coupon_field'] && 19 === $after_checkout['attempt_retention_days'] && $settings['api_key'] === $after_checkout['api_key'], 'checkout settings affected data or credentials' );
 	$options->save( $settings );
 	$_POST = array();
@@ -733,7 +835,19 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	$notice_settings                     = $repaired;
 	$notice_settings['checkout_page_id'] = $notice_page;
 	$notice_settings['account_page_ids'] = array( 'payment-history' => $child_page );
+	$disconnected                        = array_merge(
+		$notice_settings,
+		array(
+			'project_id' => '',
+			'api_key'    => '',
+		)
+	);
+	( new OptionRepository() )->save( $disconnected );
+	$assert( str_contains( $render_admin(), '<dd class="is-attention">Unavailable</dd>' ), 'published checkout alone cannot enable sign-in' );
+	( new OptionRepository() )->save( array_merge( $notice_settings, array( 'last_health_check_code' => 'UPSTREAM_UNAVAILABLE' ) ) );
+	$assert( str_contains( $render_admin(), '<dd class="is-ok">Enabled</dd>' ), 'a failed connection check alone does not disable sign-in' );
 	( new OptionRepository() )->save( $notice_settings );
+	$assert( str_contains( $render_admin(), '<dd class="is-ok">Enabled</dd>' ), 'configured checkout allows customer sign-in' );
 	$page_reads   = did_filter( 'get_pages' );
 	$pages_markup = $render_admin( 'pages' );
 	$assert( 1 === did_filter( 'get_pages' ) - $page_reads, 'account page selectors share one page list' );
@@ -741,6 +855,48 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	$assert( 7 === substr_count( $pages_markup, '<option value="0">Use checkout page</option>' ), 'all account selectors offer the checkout fallback' );
 	$assert( 7 === preg_match_all( '/&nbsp;&nbsp;History &(?:amp|#0*38); receipts<\/option>/', $pages_markup ), 'nested drafts under checkout remain selectable with escaped titles' );
 	$assert( 1 === substr_count( $pages_markup, '<option value="' . $child_page . '" selected=' ), 'only the assigned section selects the draft' );
+	$publish_pages = static function ( array $pages ) use ( $assert ): void {
+		$action               = 'botsubscription_checkout_account_pages';
+		$_POST                = array(
+			'publish_missing' => '1',
+			'account_pages'   => $pages,
+		);
+		$_REQUEST['_wpnonce'] = wp_create_nonce( $action );
+		$redirect             = static function ( string $url ): never {
+			throw new RuntimeException( $url );
+		};
+		add_filter( 'wp_redirect', $redirect, -100 );
+		try {
+			do_action( 'admin_post_' . $action );
+		} catch ( RuntimeException $exception ) {
+			$assert( AdminPage::url( 'pages', 'account_pages_saved' ) === $exception->getMessage(), 'account page reassignment failed' );
+		} finally {
+			remove_filter( 'wp_redirect', $redirect, -100 );
+			unset( $_REQUEST['_wpnonce'] );
+			$_POST = array();
+		}
+	};
+	$publish_pages(
+		array(
+			'payment-history' => '0',
+			'billing'         => (string) $child_page,
+		)
+	);
+	$assignments = ( new OptionRepository() )->all()['account_page_ids'];
+	$assert( $assignments['billing'] === $child_page && $assignments['payment-history'] !== $child_page, 'publish ignored the cleared and moved assignment' );
+	$publish_pages( array() );
+	$assert( ( new OptionRepository() )->all()['account_page_ids'] === $assignments, 'omitted assignments changed during publish' );
+	$deny_child = static function ( array $caps, string $cap, int $user_id, array $args ) use ( $child_page ): array {
+		return 'edit_post' === $cap && ( $args[0] ?? null ) === $child_page ? array( 'do_not_allow' ) : $caps;
+	};
+	add_filter( 'map_meta_cap', $deny_child, 10, 4 );
+	$assert( ! current_user_can( 'edit_post', $child_page ), 'delegated editor fixture must deny the existing assignment' );
+	$publish_pages( $assignments );
+	remove_filter( 'map_meta_cap', $deny_child );
+	foreach ( array_diff( $assignments, array( $child_page ) ) as $created ) {
+		wp_delete_post( $created, true );
+	}
+	( new OptionRepository() )->save( $notice_settings );
 	wp_delete_post( $child_page, true );
 	$warning_markup = $render_admin() . $render_admin( 'checkout' ) . $pages_markup;
 	$assert( str_contains( $warning_markup, 'Publish missing account pages' ), 'published checkout offers account page provisioning' );
@@ -757,6 +913,7 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 		)
 	);
 	$blocked_markup = $render_admin( 'checkout' );
+	$assert( str_contains( $render_admin(), '<dd class="is-attention">Unavailable</dd>' ), 'draft checkout prevents customer sign-in' );
 	$assert( str_contains( $blocked_markup, 'id="botsubscription-critical-heading"' ), 'blocked customer login must have a critical summary' );
 	$assert( strpos( $blocked_markup, 'id="botsubscription-critical-heading"' ) < strpos( $blocked_markup, 'bs-admin-card' ), 'blocked customer login must be highlighted before settings' );
 	$assert( 1 === substr_count( $blocked_markup, 'notice-error' ), 'blocked login must not repeat a critical notice lower on the page' );
@@ -868,11 +1025,13 @@ if ( 'verify_registered' === $operation ) {
 	$assert( $secret === $protector->decrypt( (string) $settings['webhook_secret'] ), 'webhook secret was not protected correctly' );
 	$assert( $page_id > 0 && 'page' === get_post_type( $page_id ), 'checkout page was not created' );
 	$assert( 'draft' === get_post_status( $page_id ), 'created checkout page is not a draft' );
+	$assert( str_contains( $render_admin( 'checkout' ), '<option value="' . $page_id . '" selected=' ), 'created draft is not selected in checkout settings' );
 	$assert( str_contains( (string) get_post_field( 'post_content', $page_id ), 'wp:botsubscription/checkout' ), 'created page does not contain the checkout block' );
 	$markup = $render_admin();
 	$assert( str_contains( $render_admin( 'checkout' ), 'id="botsubscription-design"' ), 'checkout screen provides the design editor' );
 	$assert( ! str_contains( $markup, 'Local testing mode' ), 'draft checkout must not advertise usable local login' );
 	$assert( str_contains( $markup, 'No published checkout page selected' ), 'draft checkout must explain the publication requirement' );
+	$assert( '' === $settings['last_webhook_at'] && str_contains( $markup, 'Delivery has not been observed.' ), 'a new webhook cannot inherit delivery evidence' );
 
 	$redactor    = new Redactor();
 	$traces      = new ApiTraceRecorder( $redactor );
@@ -887,6 +1046,12 @@ if ( 'verify_registered' === $operation ) {
 	$json        = wp_json_encode( $report, JSON_UNESCAPED_SLASHES );
 	$assert( is_string( $json ), 'support report is not serializable' );
 	$assert( 5 === (int) $report['report_version'], 'support report version was not updated' );
+	update_option( 'show_on_front', 'page' );
+	update_option( 'page_for_posts', $page_id );
+	$unusable = $diagnostics->snapshot();
+	$assert( ! $unusable['configuration']['checkout_page_configured'] && ! $unusable['checkout_page']['configured'], 'diagnostics reported the posts index as usable' );
+	update_option( 'page_for_posts', 0 );
+	update_option( 'show_on_front', 'posts' );
 	$assert( array_key_exists( 'blocked', $report['login_readiness'] ?? array() ), 'support report omits login readiness' );
 	$assert( ! array_key_exists( 'message', $report['login_readiness'] ), 'support report should use stable login codes rather than translated messages' );
 	$assert( ! str_contains( $json, $api_key ), 'support report contains the API key' );
@@ -906,6 +1071,9 @@ if ( 'verify_registered' === $operation ) {
 	$assert( true === ( $report['storage']['attempts_table'] ?? false ), 'support report cannot confirm attempt storage' );
 	$assert( true === ( $report['storage']['events_table'] ?? false ), 'support report cannot confirm event storage' );
 	$assert( true === ( $report['storage']['auth_sessions_table'] ?? false ), 'support report cannot confirm customer-session storage' );
+	$settings['last_webhook_at'] = '2025-01-01 10:00:00';
+	( new OptionRepository() )->save( $settings );
+	$assert( ! str_contains( $render_admin(), 'Delivery has not been observed.' ), 'recorded delivery removes the warning' );
 	fwrite( STDOUT, "Admin connection and diagnostics verified.\n" );
 	exit( 0 );
 }
@@ -914,6 +1082,7 @@ if ( 'verify_removed' === $operation ) {
 	$settings = ( new OptionRepository() )->all();
 	$assert( '' === $settings['webhook_id'], 'webhook identifier remains after removal' );
 	$assert( '' === $settings['webhook_secret'], 'webhook secret remains after removal' );
+	$assert( '2025-01-01 10:00:00' === $settings['last_webhook_at'], 'manual removal preserves the last delivery until replacement' );
 	$assert( false === (bool) $settings['webhook_auto_repair'], 'manual webhook removal did not pause automatic repair' );
 	$assert( 'DISABLED_BY_ADMINISTRATOR' === $settings['last_webhook_registration_code'], 'manual webhook removal did not retain its safe status' );
 	$assert( false === wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ), 'manual webhook removal left a repair scheduled' );
@@ -944,6 +1113,7 @@ if ( 'verify_credentials_removed' === $operation ) {
 	$assert( false === get_option( PluginConfiguration::API_DIAGNOSTICS_OPTION, false ), 'API traces remain after credential removal' );
 	$assert( 0 === (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $wpdb->prefix . 'botsubscription_checkout_customer_sessions' ) ), 'customer sessions remain after credential removal' );
 	$assert( (int) $settings['checkout_page_id'] > 0, 'credential removal deleted the checkout page selection' );
+	$assert( str_contains( $render_admin(), '<dd class="is-attention">Unavailable</dd>' ), 'removing credentials disables customer sign-in' );
 	$markup = $render_admin( 'connection' ) . $render_admin( 'support' );
 	$assert( str_contains( $markup, 'Not configured' ), 'removed credential state is not visible' );
 	$assert( 1 === preg_match( '/id="botsubscription-project-id"[^>]*name="project_id"[^>]*required/', $markup ), 'project ID input was not unlocked after removal' );
@@ -954,7 +1124,7 @@ if ( 'verify_credentials_removed' === $operation ) {
 }
 
 if ( 'verify_reconcile_scheduled' === $operation ) {
-	$timestamp = wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK );
+	$timestamp = wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK, array( 'manual' ) );
 	$assert( false !== $timestamp && $timestamp <= time() + 10, 'manual reconciliation was not scheduled promptly' );
 	fwrite( STDOUT, "Manual reconciliation scheduling verified.\n" );
 	exit( 0 );
@@ -963,9 +1133,10 @@ if ( 'verify_reconcile_scheduled' === $operation ) {
 if ( 'verify_design_prepared' === $operation ) {
 	$settings = ( new OptionRepository() )->all();
 	$page_id  = (int) $settings['checkout_page_id'];
-	$content  = (string) get_post_field( 'post_content', $page_id );
+	$content  = (string) get_post_field( 'post_content', $page_id, 'raw' );
 
-	$assert( str_contains( $content, 'Selected checkout page content.' ), 'checkout design preparation replaced existing page content' );
+	$original = '<p>Selected checkout page content. C:\Example\Files [[botsubscription_checkout]]</p><!-- wp:paragraph {"anchor":"a\u003cb"} /-->';
+	$assert( $original . "\n\n" . '<!-- wp:botsubscription/checkout /-->' === $content, 'checkout design preparation changed existing page content' );
 	$assert( has_block( 'botsubscription/checkout', $content ), 'checkout design preparation did not add the editable block' );
 	$assert( 1 === substr_count( $content, '<!-- wp:botsubscription/checkout' ), 'checkout design preparation added more than one block' );
 	fwrite( STDOUT, "Editable checkout design block prepared without replacing page content.\n" );

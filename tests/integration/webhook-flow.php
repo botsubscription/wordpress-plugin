@@ -22,12 +22,13 @@ $assert = static function ( bool $condition, string $name ) use ( &$checks ): vo
 	$checks[] = $name;
 };
 
-$project_id                 = '40000000-0000-4000-8000-000000000001';
-$payment_request_id         = '70000000-0000-4000-8000-000000000001';
-$secret                     = str_repeat( 'ab', 32 );
-$protector                  = new SecretProtector();
-$settings                   = get_option( PluginConfiguration::SETTINGS_OPTION, array() );
-$settings['webhook_secret'] = $protector->encrypt( $secret );
+$project_id                  = '40000000-0000-4000-8000-000000000001';
+$payment_request_id          = '70000000-0000-4000-8000-000000000001';
+$secret                      = str_repeat( 'ab', 32 );
+$protector                   = new SecretProtector();
+$settings                    = get_option( PluginConfiguration::SETTINGS_OPTION, array() );
+$settings['webhook_secret']  = $protector->encrypt( $secret );
+$settings['last_webhook_at'] = '';
 update_option( PluginConfiguration::SETTINGS_OPTION, $settings, false );
 
 $filter = static function ( $preempt, array $args, string $url ) use ( &$status_calls, $assert, $payment_request_id ) {
@@ -36,7 +37,7 @@ $filter = static function ( $preempt, array $args, string $url ) use ( &$status_
 	}
 
 	++$status_calls;
-	$assert( isset( $args['headers']['Authorization'] ), 'webhook reconciliation uses server authorization' );
+	$assert( 'Bearer synthetic-project-api-key-for-integration-tests' === ( $args['headers']['Authorization'] ?? '' ), 'webhook reconciliation uses project authorization' );
 
 	return array(
 		'headers'  => array( 'content-type' => 'application/json' ),
@@ -94,6 +95,7 @@ $completed_event = array(
 
 $accepted = $dispatch( $completed_event );
 $assert( 202 === $accepted->get_status(), 'verified webhook is accepted quickly' );
+$assert( '' !== get_option( PluginConfiguration::SETTINGS_OPTION )['last_webhook_at'], 'verified receipt records delivery for the current webhook' );
 $assert( 'accepted' === ( $accepted->get_data()['status'] ?? '' ), 'accepted response is minimal' );
 
 $duplicate = $dispatch( $completed_event );

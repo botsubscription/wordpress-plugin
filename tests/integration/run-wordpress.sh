@@ -33,7 +33,7 @@ wp_cli() {
 		-e WORDPRESS_DB_USER=wordpress \
 		-e WORDPRESS_DB_PASSWORD \
 		-e WORDPRESS_DB_NAME=wordpress \
-		-e WORDPRESS_CONFIG_EXTRA="define('WP_ENVIRONMENT_TYPE', 'development');" \
+		-e WORDPRESS_CONFIG_EXTRA="define('WP_ENVIRONMENT_TYPE', 'development'); ${network_config:-}" \
 		"${wordpress_cli_image}" wp "$@" 2>>"${tmp_dir}/wp-cli.log"
 }
 
@@ -93,7 +93,7 @@ docker run -d --name "${container_wp}" --network "${network}" -p "127.0.0.1:${po
 	-e WORDPRESS_DB_USER=wordpress \
 	-e WORDPRESS_DB_PASSWORD \
 	-e WORDPRESS_DB_NAME=wordpress \
-	-e WORDPRESS_CONFIG_EXTRA="define('WP_ENVIRONMENT_TYPE', 'development');" \
+	-e WORDPRESS_CONFIG_EXTRA="define('WP_ENVIRONMENT_TYPE', 'development'); define('BOTSUBSCRIPTION_CHECKOUT_DEV_API_ORIGIN', 'http://127.0.0.1:8000');" \
 	"${wordpress_mounts[@]}" \
 	"${wordpress_image}" >/dev/null
 
@@ -154,7 +154,43 @@ jq -e '.code == "botsubscription_checkout_configuration_required"' "${tmp_dir}/b
 rg -qi '^cache-control:.*no-store' "${tmp_dir}/bootstrap.headers"
 rg -qi '^x-content-type-options:[[:space:]]*nosniff' "${tmp_dir}/bootstrap.headers"
 
+site_origin="http://127.0.0.1:${port}"
+unrelated_id=$(wp_cli post create --post_type=page --post_status=publish --post_title=News --porcelain)
+check_unrelated_page() {
+	local query
+	for query in 'botsubscription_attempt=40000000-0000-4000-8000-000000000001&botsubscription_result=success' 'botsubscription_method_return=success'; do
+		test "$(curl --silent --dump-header "${tmp_dir}/unrelated.headers" --output /dev/null --write-out '%{http_code}' \
+			"${site_origin}/?page_id=${unrelated_id}&${query}&token=example")" = '200'
+		if rg -qi '^referrer-policy: no-referrer\s*$' "${tmp_dir}/unrelated.headers"; then exit 1; fi
+	done
+}
+check_unrelated_page
+checkout_rest="${site_origin}/?rest_route=/botsubscription-checkout/v1"
+check_browser_response() {
+	local expected=$1
+	shift
+	local actual
+	actual=$(curl --silent --show-error --dump-header "${tmp_dir}/read.headers" \
+		--output "${tmp_dir}/read.json" --write-out '%{http_code}' "$@")
+	test "${actual}" = "${expected}"
+	if rg -qi '^access-control-' "${tmp_dir}/read.headers"; then exit 1; fi
+}
+
+for route in bootstrap auth/context attempts/40000000-0000-4000-8000-000000000001; do
+	for header in 'Origin: https://other.example.org' 'Origin: null' 'Sec-Fetch-Site: same-site' 'Referer: https://other.example.org/page'; do
+		check_browser_response 403 -H "${header}" "${checkout_rest}/${route}"
+		jq -e '.code == "botsubscription_checkout_origin_check_failed" and (.data | has("csrf_token") | not)' "${tmp_dir}/read.json" >/dev/null
+	done
+	check_browser_response 200 -X OPTIONS -H 'Origin: https://other.example.org' "${checkout_rest}/${route}"
+	check_browser_response 400 "${checkout_rest}/${route}&_jsonp=cb"
+	jq -e '.code == "rest_callback_disabled"' "${tmp_dir}/read.json" >/dev/null
+done
+curl --silent --fail -H 'Origin: https://other.example.org' --dump-header "${tmp_dir}/core.headers" \
+	--output /dev/null "${site_origin}/?rest_route=/wp/v2/types"
+rg -qi '^access-control-allow-origin: https://other.example.org' "${tmp_dir}/core.headers"
+
 wp_cli eval-file "${test_path}/admin-flow.php" reset
+wp_cli eval-file "${test_path}/admin-flow.php" verify_proof_routing
 wp_cli --quiet eval-file "${test_path}/admin-flow.php" save_invalid
 wp_cli eval-file "${test_path}/admin-flow.php" verify_invalid
 wp_cli --quiet eval-file "${test_path}/admin-flow.php" save_scoped
@@ -167,6 +203,10 @@ wp_cli eval-file "${test_path}/admin-flow.php" verify_auto_webhook_failure
 wp_cli eval-file "${test_path}/admin-flow.php" reset
 wp_cli --quiet eval-file "${test_path}/admin-flow.php" save_connection
 wp_cli eval-file "${test_path}/admin-flow.php" verify_saved
+check_browser_response 200 -H "Origin: ${site_origin}" -H 'Sec-Fetch-Site: same-origin' "${checkout_rest}/auth/context"
+jq -e '.data.csrf_token | length > 0' "${tmp_dir}/read.json" >/dev/null
+check_browser_response 200 "${checkout_rest}/auth/context"
+jq -e '.data.csrf_token | length > 0' "${tmp_dir}/read.json" >/dev/null
 wp_cli eval-file "${test_path}/admin-flow.php" verify_login_discovery_invalid
 wp_cli eval-file "${test_path}/admin-flow.php" verify_login_discovery_unavailable
 wp_cli --quiet eval-file "${test_path}/admin-flow.php" attempt_replace
@@ -199,10 +239,15 @@ wp_cli eval-file "${test_path}/admin-flow.php" verify_removed
 wp_cli --quiet eval-file "${test_path}/admin-flow.php" reconcile
 wp_cli eval-file "${test_path}/admin-flow.php" verify_reconcile_scheduled
 wp_cli eval-file "${test_path}/rendering-flow.php"
+wp_cli eval 'query_posts( array( "page_id" => get_option( "botsubscription_checkout_settings" )["checkout_page_id"] ) ); the_post(); get_the_excerpt(); if ( 1 !== substr_count( apply_filters( "the_content", get_the_content() ), "data-botsubscription-checkout" ) ) { WP_CLI::error( "Excerpt consumed automatic checkout." ); }'
+wp_cli eval-file "${test_path}/synced-pattern.php"
+wp_cli --quiet eval-file "${test_path}/admin-flow.php" prepare_design
 wp_cli --quiet eval-file "${test_path}/admin-flow.php" prepare_design
 wp_cli eval-file "${test_path}/admin-flow.php" verify_design_prepared
 
 block_page_id=$(wp_cli eval 'echo (int) get_option("botsubscription_checkout_settings")["checkout_page_id"];')
+wp_cli post update "${unrelated_id}" --post_title="${block_page_id}"
+check_unrelated_page
 return_url="http://127.0.0.1:${port}/?page_id=${block_page_id}&botsubscription_attempt=40000000-0000-4000-8000-000000000001&botsubscription_result=success"
 return_status=$(curl --silent --dump-header "${tmp_dir}/return.headers" --output /dev/null --write-out '%{http_code}' "${return_url}&token=example&PayerID=buyer")
 test "${return_status}" = '303'
@@ -210,6 +255,24 @@ rg -qi '^referrer-policy: no-referrer' "${tmp_dir}/return.headers"
 rg -qi '^location: .*botsubscription_attempt=40000000-0000-4000-8000-000000000001&botsubscription_result=success' "${tmp_dir}/return.headers"
 if rg -qi '^location: .*(token=|payerid=)' "${tmp_dir}/return.headers"; then exit 1; fi
 test "$(curl --silent --output /dev/null --write-out '%{http_code}' "${return_url}")" = '200'
+for malformed in "${return_url}%20" "${return_url/40000000/4000000x}"; do
+	test "$(curl --silent --output /dev/null --write-out '%{http_code}' "${malformed}&token=example")" = '200'
+done
+
+check_method_return() {
+	local clean="$1bs_page=payment-methods&botsubscription_method_return=success"
+	local result
+	result=$(curl --silent --show-error --output /dev/null --write-out '%{http_code} %{redirect_url}' "${clean}&token=extra%26value")
+	test "${result}" = "303 ${clean}"
+	test "$(curl --silent --output /dev/null --write-out '%{http_code}' "${clean}")" = '200'
+}
+
+check_method_return "${site_origin}/?page_id=${block_page_id}&"
+wp_cli rewrite structure '/index.php/%postname%/'
+pretty_page=$(wp_cli eval 'echo get_permalink( (int) get_option("botsubscription_checkout_settings")["checkout_page_id"] );')
+check_method_return "${pretty_page}?"
+wp_cli option update permalink_structure ''
+
 shortcode_page_id=$(wp_cli option get botsubscription_checkout_test_shortcode_page_id)
 styled_page_id=$(wp_cli option get botsubscription_checkout_test_styled_page_id)
 block_status=$(curl --silent --output "${tmp_dir}/block-page.html" --write-out '%{http_code}' "http://127.0.0.1:${port}/?page_id=${block_page_id}")
@@ -243,6 +306,7 @@ wp_cli --quiet eval-file "${test_path}/admin-flow.php" remove_credentials_unconf
 wp_cli eval-file "${test_path}/admin-flow.php" verify_credential_removal_blocked
 wp_cli --quiet eval-file "${test_path}/admin-flow.php" remove_credentials
 wp_cli eval-file "${test_path}/admin-flow.php" verify_credentials_removed
+wp_cli eval-file "${test_path}/uninstall-duplicate.php"
 
 wp_cli plugin deactivate botsubscription
 wp_cli eval-file "${test_path}/deactivation.php"
@@ -253,6 +317,23 @@ wp_cli plugin activate botsubscription
 wp_cli eval-file "${test_path}/upgrade-flow.php" verify
 wp_cli plugin deactivate botsubscription
 wp_cli eval-file "${test_path}/uninstall-delete.php"
+
+wp_cli core multisite-convert --base=/ --skip-config
+export TEST_NETWORK="127.0.0.1:${port}"
+network_config="define('MULTISITE', true); define('SUBDOMAIN_INSTALL', false); define('DOMAIN_CURRENT_SITE', '${TEST_NETWORK}'); define('PATH_CURRENT_SITE', '/'); define('SITE_ID_CURRENT_SITE', 1); define('BLOG_ID_CURRENT_SITE', 1);"
+wp_cli site create --slug=store --email=admin@example.invalid
+store_url=$(wp_cli site list --field=url | grep /store/)
+wp_cli plugin activate botsubscription
+# The WP-CLI activation command deactivates the local copy before calling WordPress.
+if wp_cli eval 'activate_plugin( "botsubscription/botsubscription.php", "", true );'; then exit 1; fi
+rg -q 'Network activation is not supported' "${tmp_dir}/wp-cli.log"
+wp_cli eval 'if ( ! in_array( "botsubscription/botsubscription.php", get_option( "active_plugins" ), true ) || is_plugin_active_for_network( "botsubscription/botsubscription.php" ) || ! wp_next_scheduled( "botsubscription_checkout_reconcile" ) ) { WP_CLI::error( "Network activation changed per-site state." ); }'
+wp_cli --url="${store_url}" plugin activate botsubscription
+wp_cli --url="${store_url}" eval-file "${test_path}/multisite-sessions.php"
+wp_cli --url="${store_url}" eval-file "${test_path}/admin-flow.php" verify_proof_routing
+wp_cli --url="${store_url}" plugin deactivate botsubscription
+wp_cli plugin deactivate botsubscription
+wp_cli eval-file "${test_path}/uninstall-multisite.php"
 
 docker logs "${container_wp}" 2>&1 | rg -v 'notice-probe' >"${tmp_dir}/wordpress.log"
 

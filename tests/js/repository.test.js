@@ -128,6 +128,15 @@ test('plugin text excludes em dashes and local home directories', () => {
 	}
 });
 
+test('runtime PHP always selects an explicit filter for request input', () => {
+	for (const file of repositoryFiles().filter(file => file.endsWith('.php') && isPluginFile(path.relative(root, file)))) {
+		const source = fs.readFileSync(file, 'utf8');
+		assert.doesNotMatch(source, /\b(?:FILTER_UNSAFE_RAW|FILTER_DEFAULT)\b/i, file);
+		assert.doesNotMatch(source, /\bfilter_input\s*\(\s*INPUT_\w+\s*,\s*[^,()]+\)/i, file);
+		assert.doesNotMatch(source, /\bfilter_(?:var|var_array|input_array)\s*\(\s*[^,()]+\)/i, file);
+	}
+});
+
 test('release-facing version declarations remain consistent', () => {
 	const bootstrap = fs.readFileSync(path.join(root, 'botsubscription.php'), 'utf8');
 	const readme = fs.readFileSync(path.join(root, 'readme.txt'), 'utf8');

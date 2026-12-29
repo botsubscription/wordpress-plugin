@@ -58,7 +58,7 @@ login or purchase.
 
 Confirm that both a valid project UUID and an API key are saved under
 **BotSubscription > Connection**. The key is intentionally never shown
-after save. **Connected and verified** and **An API key is saved securely**
+after save. **API credentials passed the last connection check** and **An API key is saved securely**
 confirm that the write-only value exists. Both fields stay read-only until the
 administrator removes any registered webhook and completes **Remove saved
 credentials** with the required acknowledgement.
@@ -77,10 +77,15 @@ WordPress authentication keys in `wp-config.php`. The plugin does not fall back
 to plaintext storage. Correct the host configuration before saving a key.
 
 Protected envelopes are bound to the current multisite blog and WordPress
-authentication keys. If those keys are rotated, remove the registered webhook,
-complete the credential-removal flow, reconnect the project API key, and
-let automatic registration create a new webhook so its secret uses the new key
-material.
+authentication keys. Before a planned key rotation, remove the registered
+webhook and then disconnect the project. After rotation, reconnect the
+project so WordPress can protect the new credentials and webhook secret.
+
+If WordPress can no longer read the saved API key, testing and removing a
+webhook stop without changing its registration. Restore the original key
+configuration if available. If the project key was revoked or cannot be
+recovered, contact BotSubscription support. Disconnecting remains blocked
+while the webhook is registered in WordPress.
 
 ## HTTPS is required
 
@@ -284,7 +289,7 @@ unreachable, rejected, or the project key lacks the required permission.
 
 Confirm that the stored webhook belongs to the current project. Changing the
 project is blocked while a webhook remains registered. If secrets were rotated
-upstream, remove the webhook and use **Retry webhook registration**.
+upstream, remove the webhook and use **Retry webhook registration now**.
 
 The plugin uses the returned 64-character hexadecimal secret as the literal
 HMAC key.
@@ -330,7 +335,7 @@ remain redacted. Login, payment, webhook and reporting bodies retain only
 selected identifiers, payment options and error categories. Non-JSON
 response text is discarded. Unfiltered requests and responses are unavailable.
 
-When **Debug logging** and WordPress debugging are enabled, the WordPress debug
+When **Debug logging**, `WP_DEBUG` and `WP_DEBUG_LOG` are enabled, the WordPress debug
 log also receives compact categories, safe transport codes, HTTP status,
 request IDs, and identifier-redacted paths. Use the diagnostic download for the
 larger bounded exchange record. A failed **Report diagnostics to

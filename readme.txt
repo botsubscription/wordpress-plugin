@@ -4,7 +4,7 @@ Tags: memberships, telegram, discord, subscriptions, checkout
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.2
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -47,11 +47,18 @@ https://api.botsubscription.com and https://api2.botsubscription.com for
 eligible retries. Scheduled checks use the same service to reconcile payments
 and maintain the webhook connection.
 
-At sign-in, the browser opens [Telegram](https://telegram.org/privacy) or
-[Discord](https://discord.com/privacy) through BotSubscription. WordPress
-exchanges a one-time code with BotSubscription using the site origin and
-browser user agent. WordPress stores the resulting session credentials
-encrypted on the server and sets a session cookie in the browser.
+When checkout loads, WordPress sets an opaque browser cookie. It replaces
+the cookie at sign-in. Each cookie lasts for the checkout record retention
+period set at that time, from 4 to 30 days (7 days by default). On multisite,
+each site uses a separate checkout cookie name.
+
+At sign-in, the browser opens Telegram or Discord through BotSubscription.
+WordPress exchanges a one-time code with BotSubscription using the site
+origin and browser user agent. WordPress stores the resulting session
+credentials encrypted on the server.
+
+* Telegram [terms](https://telegram.org/tos) and [privacy policy](https://telegram.org/privacy)
+* Discord [terms](https://discord.com/terms) and [privacy policy](https://discord.com/privacy)
 
 When customers use checkout or their account, WordPress sends authenticated
 requests for plans, memberships, payments, invitations and account details.
@@ -77,7 +84,8 @@ and selected redacted API exchanges to BotSubscription support.
 
 1. Install and activate BotSubscription on WordPress 6.5 or newer with PHP 8.2
    or newer. Open the [dashboard](https://dash.botsubscription.com/) to set up
-   your bot, plans, chats and payment provider.
+   your bot, plans, chats and payment provider. On multisite, activate the
+   plugin separately on each site. Network activation is unsupported.
 2. Open BotSubscription > Connection.
 3. Enter the UUID of the single BotSubscription project represented by this
    site and an unrestricted project API key.
@@ -89,6 +97,10 @@ and selected redacted API exchanges to BotSubscription support.
    want WordPress visual controls for the actual checkout.
 6. Open **BotSubscription > Website verification**. Request owner approval
    and confirm that customer login and payment returns are both ready.
+   The domain-root path `/.well-known/botsubscription-redirect-proof` must
+   reach this site without redirects or caching. For a single site in a
+   subdirectory, ask your host to route that path to WordPress. For a
+   subsite on a shared domain, use a dedicated subdomain or mapped domain.
 7. Verify webhook registration and delivery on a public HTTPS site. Local
    loopback sites use polling and scheduled payment checks instead.
 8. Publish the checkout page. In Account pages, assign existing pages or
@@ -189,7 +201,8 @@ Schedules and the plugin capability are always removed. Configuration,
 encrypted customer sessions, and operational tables are preserved by default.
 Enable the explicit uninstall deletion setting before uninstalling to remove
 those records as well. Expired customer sessions cannot authenticate upstream
-and are cleaned daily while the plugin is active.
+and are cleaned daily while the plugin is active. On multisite, each site
+keeps or removes its own data according to its uninstall setting.
 
 == Screenshots ==
 
@@ -197,6 +210,21 @@ and are cleaned daily while the plugin is active.
 2. Open included chats from the Memberships page.
 
 == Changelog ==
+
+= 1.0.2 =
+
+* Confirm that the customer is still logged in before showing a saved payment or checking its status.
+* Keep checkout details private to the website where the customer is paying.
+* Preserve the complete return address after login or Paddle checkout and remove extra payment setup parameters before showing the page.
+* Keep payment redirects on the assigned pages and identify recurring plans before payment.
+* Keep draft page assignments and preserve existing page content when adding the checkout block.
+* Respect WordPress page permissions, debug logging settings and each site's uninstall preference on multisite.
+* Keep checkout sign-ins separate across multisite storefronts. After updating, multisite buyers must sign in again and may be unable to resume open payments. Check each payment in BotSubscription before retrying.
+* Explain what to do when WordPress cannot read the saved API key.
+* Avoid duplicate checkouts in synced patterns and keep manual payment checks separate from the hourly schedule.
+* Let buyers change an unavailable saved method before a new balance payment starts.
+* Keep billing edits during short waits between saves and let buyers retry a confirmed hosted checkout rejection.
+* Preserve the active installation when deleting another copy of the plugin.
 
 = 1.0.1 =
 

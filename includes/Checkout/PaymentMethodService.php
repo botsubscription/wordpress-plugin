@@ -83,7 +83,7 @@ final class PaymentMethodService {
 				return;
 			}
 		}
-		throw new CheckoutException( 'This saved payment method is unavailable.', 'PAYMENT_METHOD_INVALID', 422 );
+		throw new CheckoutException( 'This saved payment method is unavailable.', 'PAYMENT_METHOD_INVALID', 422, method_rejected_before_submission: true );
 	}
 
 	public function setup( CustomerContext $customer, string $merchant_id ): string {

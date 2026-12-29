@@ -195,6 +195,12 @@ action fields. Terminal states strip checkout artifacts. Status and resume use
 the same project payment-request routes as plan checkout. Never redirect top-up
 to the central wallet.
 
+The WordPress top-up route includes `data.method_rejected_before_submission`
+only when the local saved-method check definitively rejects a selection
+before an attempt is recorded. A new submission can release its key and
+offer a different method on HTTP 422 with that flag and the invalid-method
+code. A restored key or an uncertain retry keeps its original payment details.
+
 ## Remaining implementation and acceptance gates
 
 - Verify balance-transactions against a synthetic live project.

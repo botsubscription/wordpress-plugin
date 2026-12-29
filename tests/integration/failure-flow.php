@@ -242,6 +242,10 @@ $filter = static function (
 	}
 
 	if ( 'POST' === $method && preg_match( '#/payment-requests$#', wp_parse_url( $url, PHP_URL_PATH ) ) ) {
+		if ( 'denied_replay' === $mode ) {
+			$assert( $first_key === $args['headers']['Idempotency-Key'] && $first_body === $args['body'], 'a denied replay uses the original request and key' );
+			return $response( 401, array( 'error' => array( 'error_code' => 'UNAUTHORIZED' ) ) );
+		}
 		++$create_calls;
 		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'failure payment requests use the customer token' );
 		$key  = (string) ( $args['headers']['Idempotency-Key'] ?? '' );
@@ -490,7 +494,20 @@ $wpdb->update(
 	array( '%s' ),
 	array( '%s' )
 );
-$recover = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $uncertain_data['attempt_id'] ) );
+$mode         = 'denied_replay';
+$sessions     = new CustomerSessionRepository();
+$login        = $sessions->find( $session_hash );
+$read_attempt = new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $uncertain_data['attempt_id'] );
+$denied       = rest_do_request( $read_attempt );
+$assert( 401 === $denied->get_status() && null === $sessions->find( $session_hash ), 'a denied creation replay requires a fresh login' );
+$pending = $wpdb->get_row(
+	$wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $uncertain_data['attempt_id'] ),
+	ARRAY_A
+);
+$assert( 'pending' === $pending['status'] && $uncertain_row['request_payload'] === $pending['request_payload'], 'a denied replay preserves the pending payment for recovery' );
+$wpdb->replace( Schema::customer_sessions_table(), $login );
+$mode    = 'uncertain';
+$recover = rest_do_request( $read_attempt );
 $assert( 200 === $recover->get_status(), 'uncertain attempt can be recovered' );
 $recovered_row = $wpdb->get_row(
 	$wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $uncertain_data['attempt_id'] ),
@@ -521,6 +538,7 @@ $hard->set_body(
 );
 $hard_response = rest_do_request( $hard );
 $assert( 422 === $hard_response->get_status(), 'hard validation failure is returned without retry' );
+$assert( true === ( $hard_response->get_data()['data']['hosted_plan_rejected'] ?? null ), 'a recorded terminal hosted rejection releases the form for a new plan payment' );
 $assert( 'botsubscription_checkout_environment_mismatch' === $hard_response->get_data()['code'], 'payment environment rejection retains its code' );
 $assert( str_contains( $hard_response->get_data()['message'], 'isn’t available on this site' ) && wp_is_uuid( $hard_response->get_data()['data']['request_id'] ), 'payment configuration errors provide localized guidance and a support reference' );
 $hard_row = $wpdb->get_row(

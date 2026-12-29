@@ -28,7 +28,6 @@ final class Activator {
 		}
 
 		if ( $network_wide && is_multisite() ) {
-			deactivate_plugins( plugin_basename( BOTSUBSCRIPTION_CHECKOUT_FILE ) );
 			wp_die(
 				esc_html__( 'Network activation is not supported. Activate BotSubscription separately on each site.', 'botsubscription' ),
 				esc_html__( 'Plugin activation failed', 'botsubscription' ),

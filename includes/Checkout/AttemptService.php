@@ -43,14 +43,13 @@ final class AttemptService {
 	 * @param array<string, mixed> $input Validated public input.
 	 * @return array<string, mixed>|null
 	 */
-	public function lookup( array $input, string $session_hash, string $type ): ?array {
-		$key      = $this->uuid( $input['idempotency_key'] ?? null, 'INVALID_IDEMPOTENCY_KEY' );
-		$customer = $this->signed_in_customer( $session_hash );
-		$record   = $this->attempts->find_by_idempotency_key( $key );
+	public function lookup( array $input, string $session_hash, CustomerContext $customer, string $type ): ?array {
+		$key    = $this->uuid( $input['idempotency_key'] ?? null, 'INVALID_IDEMPOTENCY_KEY' );
+		$record = $this->attempts->find_by_idempotency_key( $key );
 		if ( null === $record ) {
 			return null;
 		}
-		$this->assert_owner( $record, $session_hash, $customer );
+		$this->assert_owner( $record, $session_hash, $customer->customer_hash() );
 		$this->assert_replay( $record, $input, $type );
 
 		// Status polling may replay an unresolved creation. Wait for the original writer instead.
@@ -405,7 +404,8 @@ final class AttemptService {
 			return $this->apply_response( $record, $response, $merchant );
 		} catch ( ApiException $exception ) {
 			if ( '' === $prior_id || 409 !== $exception->http_status() || 'PURCHASE_IN_PROGRESS' !== $exception->error_code() ) {
-				return $this->handle_creation_error( $record, $exception );
+				$hosted_plan = 'plan' === $request_type && ! isset( $body['payment_method_id'] ) && ! isset( $input['replace_attempt_id'] );
+				return $this->handle_creation_error( $record, $exception, initial_hosted_plan: $hosted_plan );
 			}
 			$prior = $this->open_purchase( $record, $prior_id, $customer, true );
 			if ( Status::CANCELLED !== ( $prior['status'] ?? null ) ) {
@@ -426,17 +426,15 @@ final class AttemptService {
 	/**
 	 * @return array<string, mixed>
 	 */
-	public function status( string $attempt_id, string $session_hash, bool $manual = false ): array {
+	public function status( string $attempt_id, string $session_hash, CustomerContext $customer, bool $manual = false ): array {
 		$attempt_id = $this->uuid( $attempt_id, 'INVALID_ATTEMPT_ID' );
-		$customer   = $this->signed_in_customer( $session_hash );
 		$record     = $this->attempts->find( $attempt_id );
 
 		if ( null === $record ) {
 			throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
 		}
 
-		// The project key below can read any payment in the project, so ownership is settled here.
-		$this->assert_owner( $record, $session_hash, $customer );
+		$this->assert_owner( $record, $session_hash, $customer->customer_hash() );
 
 		if ( Status::is_terminal( (string) $record['status'] ) ) {
 			return $this->public_view( $record );
@@ -449,15 +447,27 @@ final class AttemptService {
 		}
 
 		if ( '' === (string) ( $record['upstream_id'] ?? '' ) ) {
-			return $this->reconcile_record( $record );
+			return $this->replay_creation( $record, $customer );
 		}
 
 		try {
-			$response = $this->client->payment_request( (string) $record['upstream_id'] );
+			$response = $this->client->payment_request( (string) $record['upstream_id'], $customer->token() );
 			$merchant = array( 'provider' => '' );
 
 			return $this->apply_response( $record, $response, $merchant );
 		} catch ( ApiException $exception ) {
+			// A payment 401 can also mean the customer does not own it. Only a session check can distinguish revocation.
+			$status = $exception->http_status();
+			if ( 401 === $status ) {
+				$this->auth->require_context( $session_hash );
+			}
+			if ( in_array( $status, array( 401, 403, 404 ), true ) ) {
+				throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
+			}
+			if ( $status > 0 && $status < 500 && ! in_array( $status, array( 408, 429 ), true ) ) {
+				throw $exception;
+			}
+
 			$poll_count = (int) $record['poll_count'] + 1;
 			$this->attempts->update(
 				$attempt_id,
@@ -602,6 +612,14 @@ final class AttemptService {
 			);
 		}
 
+		return $this->replay_creation( $record, null );
+	}
+
+	/**
+	 * @param array<string, mixed> $record Unresolved creation with no upstream ID.
+	 * @return array<string, mixed>
+	 */
+	private function replay_creation( array $record, ?CustomerContext $customer ): array {
 		$created_at = strtotime( (string) $record['created_at'] . ' UTC' );
 
 		if ( false === $created_at || time() - $created_at >= PluginConfiguration::REQUEST_PAYLOAD_TTL_SECONDS ) {
@@ -622,7 +640,7 @@ final class AttemptService {
 			throw new CheckoutException( 'The checkout attempt cannot be replayed safely.', 'ATTEMPT_RECOVERY_UNAVAILABLE', 503 );
 		}
 
-		$customer = $this->auth->require_context( (string) $record['session_hash'] );
+		$customer ??= $this->auth->require_context( (string) $record['session_hash'] );
 		$this->assert_customer( $record, $customer->customer_hash() );
 
 		try {
@@ -631,6 +649,14 @@ final class AttemptService {
 				: $this->client->create_payment_request( $body, (string) $record['idempotency_key'], $customer->token() );
 			return $this->apply_response( $record, $response, array( 'provider' => '' ) );
 		} catch ( ApiException $exception ) {
+			// A denied replay says nothing about the outcome of the original request.
+			if ( 401 === $exception->http_status() ) {
+				$this->auth->invalidate( (string) $record['session_hash'] );
+				throw new CheckoutException( 'Sign in again.', 'AUTHENTICATION_REQUIRED', 401 );
+			}
+			if ( 403 === $exception->http_status() ) {
+				throw $exception;
+			}
 			return $this->handle_creation_error( $record, $exception );
 		}
 	}
@@ -753,7 +779,7 @@ final class AttemptService {
 	 * @param array<string, mixed>|null $existing_purchase Earlier payment confirmed by the service.
 	 * @return array<string, mixed>
 	 */
-	private function handle_creation_error( array $record, ApiException $exception, ?array $existing_purchase = null ): array {
+	private function handle_creation_error( array $record, ApiException $exception, ?array $existing_purchase = null, bool $initial_hosted_plan = false ): array {
 		$error_code = 401 === $exception->http_status() ? 'AUTHENTICATION_REQUIRED' : $exception->error_code();
 		$retryable  = 0 === $exception->http_status()
 			|| 408 === $exception->http_status()
@@ -803,7 +829,12 @@ final class AttemptService {
 			$this->public_status( $exception->http_status() ),
 			$exception->retry_after_seconds(),
 			$exception->request_id(),
-			$this->conflict_attempt_id( $record, $error_code )
+			$this->conflict_attempt_id( $record, $error_code ),
+			hosted_plan_rejected: $initial_hosted_plan
+				&& in_array( $exception->http_status(), array( 400, 422 ), true )
+				&& ! in_array( $error_code, array( 'IDEMPOTENCY_CONFLICT', 'REPLAY_UNVERIFIABLE', 'PURCHASE_IN_PROGRESS' ), true )
+				&& Status::FAILED === $updated['status']
+				&& empty( $updated['upstream_id'] )
 		);
 		// phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
 	}
@@ -843,8 +874,8 @@ final class AttemptService {
 			if ( null !== $transaction ) {
 				$url = add_query_arg(
 					array(
-						'_ptxn'      => $transaction,
-						'successUrl' => $this->urls->return_url( $attempt_id, 'success' ),
+						'_ptxn'      => rawurlencode( $transaction ),
+						'successUrl' => rawurlencode( $this->urls->return_url( $attempt_id, 'success' ) ),
 					),
 					ApiConfiguration::url( '/v2/paddle-checkout/' . rawurlencode( $this->options->project_id() ) . '/' . rawurlencode( $merchant_id ) )
 				);
@@ -962,16 +993,6 @@ final class AttemptService {
 			}
 		}
 		return $view;
-	}
-
-	private function signed_in_customer( string $session_hash ): string {
-		$customer_hash = $this->auth->local_customer_hash( $session_hash );
-
-		if ( null === $customer_hash ) {
-			throw new CheckoutException( 'Sign in again.', 'AUTHENTICATION_REQUIRED', 401 );
-		}
-
-		return $customer_hash;
 	}
 
 	/**

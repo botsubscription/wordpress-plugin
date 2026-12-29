@@ -32,30 +32,36 @@ final class Renderer {
 	}
 
 	public function clean_payment_return(): void {
+		$page_id = get_queried_object_id();
+		if ( ! is_page() || $page_id <= 0 ) {
+			return;
+		}
+
 		// Remove provider parameters before the theme and analytics can read them.
-		$method = filter_input( INPUT_GET, 'botsubscription_method_return', FILTER_UNSAFE_RAW );
+		$method = filter_input( INPUT_GET, 'botsubscription_method_return', FILTER_SANITIZE_ENCODED );
 		$ids    = ( new PortalPages( $this->options ) )->assigned();
 		if ( in_array( $method, array( 'success', 'cancelled' ), true )
-			&& is_page( array_filter( array( $ids['checkout'], $ids['payment-methods'] ?? 0 ) ) ) ) {
+			&& in_array( $page_id, array( $ids['checkout'], $ids['payment-methods'] ?? 0 ), true ) ) {
 			nocache_headers();
 			header( 'Referrer-Policy: no-referrer' );
 			$base = ( new UrlPolicy( $this->options ) )->method_return_page();
 			if ( null !== $base ) {
-				$clean = add_query_arg( 'botsubscription_method_return', $method, $base );
-				$query = filter_input( INPUT_SERVER, 'QUERY_STRING', FILTER_UNSAFE_RAW );
-				if ( is_string( $query ) && ( wp_parse_url( $clean, PHP_URL_QUERY ) !== $query
-					|| wp_parse_url( $clean, PHP_URL_PATH ) !== wp_parse_url( (string) get_permalink(), PHP_URL_PATH ) ) ) {
+				$clean = add_query_arg( 'botsubscription_method_return', rawurlencode( $method ), $base );
+				// Compare encoded copies so percent escapes and permalink separators remain significant.
+				$query    = filter_var( wp_unslash( $_SERVER['QUERY_STRING'] ?? '' ), FILTER_SANITIZE_ENCODED );
+				$expected = filter_var( wp_parse_url( $clean, PHP_URL_QUERY ), FILTER_SANITIZE_ENCODED );
+				if ( $expected !== $query || wp_parse_url( $clean, PHP_URL_PATH ) !== wp_parse_url( (string) get_permalink(), PHP_URL_PATH ) ) {
 					wp_safe_redirect( $clean, 303 );
 					exit;
 				}
 			}
 			return;
 		}
-		$attempt = filter_input( INPUT_GET, 'botsubscription_attempt', FILTER_UNSAFE_RAW );
-		$result  = filter_input( INPUT_GET, 'botsubscription_result', FILTER_UNSAFE_RAW );
+		$attempt = filter_input( INPUT_GET, 'botsubscription_attempt', FILTER_SANITIZE_ENCODED );
+		$result  = filter_input( INPUT_GET, 'botsubscription_result', FILTER_SANITIZE_ENCODED );
 		if ( ! is_string( $attempt ) || ! wp_is_uuid( $attempt, 4 )
 			|| ! in_array( $result, array( 'success', 'cancelled' ), true )
-			|| ! is_page( (int) $this->options->all()['checkout_page_id'] ) ) {
+			|| $page_id !== $ids['checkout'] ) {
 			return;
 		}
 
@@ -117,8 +123,7 @@ final class Renderer {
 		$page = is_singular() ? get_queried_object() : null;
 
 		if ( $page instanceof WP_Post
-			&& ( has_block( 'botsubscription/checkout', $page )
-				|| has_shortcode( $page->post_content, 'botsubscription_checkout' )
+			&& ( null !== self::checkout_format( $page->post_content )
 				|| in_array( $page->ID, ( new PortalPages( $this->options ) )->assigned(), true ) )
 		) {
 			wp_enqueue_style( self::STYLE_HANDLE );
@@ -159,11 +164,57 @@ final class Renderer {
 		);
 	}
 
+	public static function checkout_format( string $content ): ?string {
+		$pending = array( $content );
+		$visited = array();
+		while ( $pending ) {
+			$source = array_pop( $pending );
+			if ( has_block( 'botsubscription/checkout', $source ) ) {
+				return 'block';
+			}
+			if ( str_contains( $source, '[botsubscription_checkout' ) ) {
+				preg_match_all( '/' . get_shortcode_regex( array( 'botsubscription_checkout' ) ) . '/', $source, $matches, PREG_SET_ORDER );
+				foreach ( $matches as $match ) {
+					// WordPress displays a shortcode with both escape brackets as literal text.
+					if ( '[' !== $match[1] || ']' !== $match[6] ) {
+						return 'shortcode';
+					}
+				}
+			}
+			if ( ! has_block( 'core/block', $source ) ) {
+				continue;
+			}
+
+			// Synced patterns can contain nested groups and reference each other.
+			$blocks = parse_blocks( $source );
+			while ( $blocks ) {
+				$block = array_pop( $blocks );
+				foreach ( $block['innerBlocks'] as $child ) {
+					$blocks[] = $child;
+				}
+				if ( 'core/block' !== $block['blockName'] || empty( $block['attrs']['ref'] ) ) {
+					continue;
+				}
+				$id = (int) $block['attrs']['ref'];
+				if ( $id <= 0 || isset( $visited[ $id ] ) ) {
+					continue;
+				}
+				$visited[ $id ] = true;
+				$pattern        = get_post( $id );
+				if ( $pattern && 'wp_block' === $pattern->post_type && 'publish' === $pattern->post_status && '' === $pattern->post_password ) {
+					$pending[] = $pattern->post_content;
+				}
+			}
+		}
+		return null;
+	}
+
 	public function append_to_selected_page( string $content ): string {
 		$page_id = get_queried_object_id();
 
 		if ( $this->auto_rendered
 			|| is_admin()
+			|| doing_filter( 'get_the_excerpt' )
 			|| $page_id <= 0
 			|| ! is_singular( 'page' )
 			|| ! in_array( $page_id, ( new PortalPages( $this->options ) )->assigned(), true )
@@ -173,7 +224,7 @@ final class Renderer {
 			return $content;
 		}
 
-		if ( has_block( 'botsubscription/checkout', $content ) || has_shortcode( $content, 'botsubscription_checkout' ) ) {
+		if ( null !== self::checkout_format( $content ) ) {
 			$this->auto_rendered = true;
 			return $content;
 		}
@@ -307,6 +358,7 @@ final class Renderer {
 				'checkoutTitle'        => __( 'Checkout', 'botsubscription' ),
 				'orderOverview'        => __( 'Order overview', 'botsubscription' ),
 				'planPrice'            => __( 'Plan price', 'botsubscription' ),
+				'recurringPlan'        => __( 'Recurring plan', 'botsubscription' ),
 				'choosePayment'        => __( 'Payment method', 'botsubscription' ),
 				'addCode'              => __( 'Add a code', 'botsubscription' ),
 				'codeEntered'          => __( 'Code entered', 'botsubscription' ),
@@ -363,7 +415,8 @@ final class Renderer {
 				'fundingBillingNotice' => __( 'This payment provider may use the billing details saved in your account.', 'botsubscription' ),
 				'fundingInvalidAmount' => __( 'Enter an amount above 0 and up to 10,000, such as 25.50, without a currency symbol.', 'botsubscription' ),
 				'secureRandomError'    => __( 'This browser can’t start a secure payment. Please update your browser or try another one.', 'botsubscription' ),
-				'fundingUncertain'     => __( 'We couldn’t confirm whether your top-up started. Press the same button again to check it. The amount and payment option stay the same, so you won’t be charged twice.', 'botsubscription' ),
+				'fundingUncertain'     => __( 'We couldn’t confirm whether your top-up started. When the button becomes available, press it again to check the same payment. The amount and payment option stay the same.', 'botsubscription' ),
+				'fundingMethodLost'    => __( 'This saved method is no longer available. We couldn’t confirm the earlier payment. Check Balance or contact the site owner before paying again.', 'botsubscription' ),
 				'balanceCompleted'     => __( 'Funds added. Open your balance to see the updated amount.', 'botsubscription' ),
 				'previousPage'         => __( 'Previous page', 'botsubscription' ),
 				'nextPage'             => __( 'Next page', 'botsubscription' ),
@@ -377,7 +430,11 @@ final class Renderer {
 				'activityHint'         => __( 'Review changes to your balance over time.', 'botsubscription' ),
 				'billingHint'          => __( 'Manage the contact and address details used for billing.', 'botsubscription' ),
 				'balanceHint'          => __( 'These funds are available for this project.', 'botsubscription' ),
-				'historySettledOnly'   => __( 'Only completed payments appear here. Payments that are still in progress are shown on the checkout page.', 'botsubscription' ),
+				'historySettledOnly'   => __( 'Only completed payments appear here. To check a pending payment, use its return or status link if available. Check Balance for pending top-ups.', 'botsubscription' ),
+				'subscriptionActive'   => __( 'Active', 'botsubscription' ),
+				'subscriptionPaused'   => __( 'Paused', 'botsubscription' ),
+				'statusCancelled'      => __( 'Cancelled', 'botsubscription' ),
+				'documentInvoice'      => __( 'Invoice', 'botsubscription' ),
 				'membershipNotice'     => __( 'Choose a chat to open it in a new tab.', 'botsubscription' ),
 				'documentListNotice'   => __( 'Request a temporary link to download a document.', 'botsubscription' ),
 				'getDocumentLink'      => __( 'Get download link', 'botsubscription' ),

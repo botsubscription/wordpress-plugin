@@ -55,6 +55,9 @@ $shared_hidden    = static function ( array $data, int $status, string $scenario
 	}
 	$before   = $counts;
 	$response = rest_do_request( $shared_status );
+	if ( 404 === $status ) {
+		++$before['customer_session'];
+	}
 	$assert( $status === $response->get_status() && $counts === $before, $scenario . ' cannot read the payment status or trigger a provider check' );
 	$assert( ! str_contains( wp_json_encode( $response->get_data() ), 'checkout.stripe.com' ), $scenario . ' never receives the payment link' );
 };

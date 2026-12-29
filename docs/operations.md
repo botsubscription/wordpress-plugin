@@ -27,16 +27,32 @@ attempt table stores only a one-way session hash and keyed customer hash.
 Opening checkout shows the plans. Provider returns and explicit status links
 select an attempt for that browser. Balance checks for open top-ups separately.
 
+For a new hosted plan submission, WordPress marks a 400 or 422 validation
+refusal with `data.hosted_plan_rejected` only after reading back a failed
+attempt with no upstream ID. The next deliberate submission can then use a
+new key. The marker does not apply to saved methods, replacement payments,
+top-ups, replay or uncertain outcomes.
+
 Reading a payment requires the browser session, the signed-in customer who
 started it and the project it was created in. The browser cookie outlives a
 login, so it never proves ownership alone. A new login carries over only that
 customer's own attempts. Payments of another customer or of a previously
 connected project stay hidden until retention removes them.
 
-Public mutations
-also require a same-origin request and a session-derived CSRF value. Payment
-creation uses the decrypted customer JWT only for the duration of the upstream
-request; the project key is not substituted as buyer identity.
+On multisite, version 1.0.2 adds the site ID to the checkout cookie name.
+Update any cache exclusions that match the old name exactly. Allow active
+checkouts to finish before upgrading. Existing buyers must sign in again
+on each site and may be unable to resume a payment from the old session.
+Webhook processing and scheduled reconciliation continue. Check the original
+payment in BotSubscription before asking a buyer to try again.
+
+Serve checkout and the WordPress REST API on the same origin. Keep the
+checkout routes out of shared caches and preserve browser origin headers
+at the reverse proxy. Browser changes require a session-derived CSRF value.
+WordPress confirms the login with BotSubscription before showing a saved
+payment. Both payment creation and interactive payment checks use the
+customer's credentials. A denied status read does not mean the payment
+failed. Check the original payment before starting another.
 
 ## Status convergence
 
@@ -153,6 +169,6 @@ available. Download remains available whether or not submission succeeds.
 If direct delivery fails, the plugin keeps the safe failure details and the
 administrator can still download the same redacted report.
 
-Debug logging is off by default. When enabled with WordPress debugging, the
+Debug logging is off by default. When enabled with both `WP_DEBUG` and `WP_DEBUG_LOG`, the
 plugin logs bounded categories, request IDs, HTTP status, and sanitized error
 codes through the same deterministic redactor.

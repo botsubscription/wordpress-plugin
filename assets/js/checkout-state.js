@@ -93,6 +93,10 @@
 			|| code === 'botsubscription_checkout_authentication_invalid';
 	}
 
+	function isAccountUnavailable(code) {
+		return code === 'botsubscription_checkout_account_unavailable';
+	}
+
 	return Object.freeze({
 		STATES: STATES,
 		transition: transition,
@@ -100,6 +104,7 @@
 		isTerminal: isTerminal,
 		beginNewCheckout: beginNewCheckout,
 		isAttemptNotFound: isAttemptNotFound,
-		isAuthenticationRequired: isAuthenticationRequired
+		isAuthenticationRequired: isAuthenticationRequired,
+		isAccountUnavailable: isAccountUnavailable
 	});
 }));

@@ -9,6 +9,7 @@ use BotSubscription\Checkout\Auth\LoginReadiness;
 use BotSubscription\Checkout\Config\ApiConfiguration;
 use BotSubscription\Checkout\Config\PluginConfiguration;
 use BotSubscription\Checkout\Frontend\PortalPages;
+use BotSubscription\Checkout\Frontend\Renderer;
 use BotSubscription\Checkout\Security\SecretProtector;
 use BotSubscription\Checkout\Storage\OptionRepository;
 use BotSubscription\Checkout\Support\ApiTraceRecorder;
@@ -63,8 +64,8 @@ final class AdminPage {
 	}
 
 	public static function url( string $section, string $status = '' ): string {
-		$url = add_query_arg( 'page', self::slug( $section ), admin_url( 'admin.php' ) );
-		return '' === $status ? $url : add_query_arg( 'botsubscription_status', $status, $url );
+		$url = add_query_arg( 'page', rawurlencode( self::slug( $section ) ), admin_url( 'admin.php' ) );
+		return '' === $status ? $url : add_query_arg( 'botsubscription_status', rawurlencode( $status ), $url );
 	}
 
 	public function add_page(): void {
@@ -145,32 +146,32 @@ final class AdminPage {
 			return;
 		}
 
-		$settings               = $this->options->all();
-		$login_readiness        = new LoginReadiness( $this->options );
-		$login_status           = $login_readiness->status();
-		$status                 = isset( $_GET['botsubscription_status'] ) ? sanitize_key( wp_unslash( $_GET['botsubscription_status'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$page_id                = (int) $settings['checkout_page_id'];
-		$page_is_valid          = $page_id > 0 && 'page' === get_post_type( $page_id ) && 'trash' !== get_post_status( $page_id );
-		$portal                 = new PortalPages( $this->options );
-		$links                  = $portal->permalinks();
-		$page_url               = $page_is_valid ? (string) get_permalink( $page_id ) : '';
-		$page_content           = $page_is_valid ? (string) get_post_field( 'post_content', $page_id ) : '';
-		$has_checkout_block     = $page_is_valid && has_block( 'botsubscription/checkout', $page_content );
-		$has_checkout_shortcode = $page_is_valid && has_shortcode( $page_content, 'botsubscription_checkout' );
-		$has_api_key            = '' !== (string) $settings['api_key'];
-		$has_webhook            = '' !== (string) $settings['webhook_id'];
-		$webhook_registered     = $this->is_uuid( (string) $settings['webhook_id'] );
-		$verified               = $has_api_key && 'OK' === (string) $settings['last_health_check_code'];
-		$local_polling          = $this->webhooks->uses_local_polling();
-		$webhook_missing        = $verified && ! $webhook_registered && ! $local_polling;
-		$webhook_auto_repair    = (bool) $settings['webhook_auto_repair'];
-		$webhook_url            = rest_url( PluginConfiguration::REST_NAMESPACE . '/webhooks' );
-		$webhook_repair_at      = wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
-		$reconciliation_at      = wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK );
-		$cleanup_at             = wp_next_scheduled( PluginConfiguration::CLEANUP_HOOK );
-		$reconciliation_status  = ScheduleReadiness::status( $reconciliation_at, time(), HOUR_IN_SECONDS );
-		$cleanup_status         = ScheduleReadiness::status( $cleanup_at, time(), DAY_IN_SECONDS );
-		$critical_notices       = array();
+		$settings              = $this->options->all();
+		$login_readiness       = new LoginReadiness( $this->options );
+		$login_status          = $login_readiness->status();
+		$status                = isset( $_GET['botsubscription_status'] ) ? sanitize_key( wp_unslash( $_GET['botsubscription_status'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$page_id               = (int) $settings['checkout_page_id'];
+		$posts_page_id         = PortalPages::posts_page_id();
+		$page_is_valid         = $page_id > 0 && $page_id !== $posts_page_id && 'page' === get_post_type( $page_id ) && 'trash' !== get_post_status( $page_id );
+		$page_edit_url         = $page_is_valid && current_user_can( 'edit_post', $page_id ) ? (string) get_edit_post_link( $page_id, '' ) : '';
+		$portal                = new PortalPages( $this->options );
+		$links                 = $portal->permalinks();
+		$page_url              = $page_is_valid ? (string) get_permalink( $page_id ) : '';
+		$checkout_format       = $page_is_valid && 'checkout' === $section ? Renderer::checkout_format( (string) get_post_field( 'post_content', $page_id, 'raw' ) ) : null;
+		$has_api_key           = '' !== (string) $settings['api_key'];
+		$has_webhook           = '' !== (string) $settings['webhook_id'];
+		$webhook_registered    = $this->is_uuid( (string) $settings['webhook_id'] );
+		$verified              = $has_api_key && 'OK' === (string) $settings['last_health_check_code'];
+		$local_polling         = $this->webhooks->uses_local_polling();
+		$webhook_missing       = $verified && ! $webhook_registered && ! $local_polling;
+		$webhook_auto_repair   = (bool) $settings['webhook_auto_repair'];
+		$webhook_url           = rest_url( PluginConfiguration::REST_NAMESPACE . '/webhooks' );
+		$webhook_repair_at     = wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
+		$reconciliation_at     = wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK );
+		$cleanup_at            = wp_next_scheduled( PluginConfiguration::CLEANUP_HOOK );
+		$reconciliation_status = ScheduleReadiness::status( $reconciliation_at, time(), HOUR_IN_SECONDS );
+		$cleanup_status        = ScheduleReadiness::status( $cleanup_at, time(), DAY_IN_SECONDS );
+		$critical_notices      = array();
 		if ( $has_api_key && 'scheduled' !== $reconciliation_status ) {
 			$critical_notices[] = __( 'Background payment recovery is missing or overdue. Restore missing schedules in System health, or ask your host to investigate overdue tasks. Use Reconcile pending checkouts for recovery.', 'botsubscription' );
 		}
@@ -231,6 +232,9 @@ final class AdminPage {
 			<h1 class="<?php echo 'overview' === $section ? 'screen-reader-text' : 'bs-admin-title'; ?>"><?php echo esc_html( $screens[ $section ] ); ?></h1>
 			<hr class="wp-header-end">
 			<?php $this->render_status( $status, $settings ); ?>
+			<?php if ( $posts_page_id > 0 && ( $posts_page_id === $page_id || in_array( $posts_page_id, $settings['account_page_ids'], true ) ) ) : ?>
+				<div class="notice notice-error inline"><p><?php esc_html_e( 'The WordPress posts page cannot display checkout or account content. Choose a different page in the checkout or account page settings.', 'botsubscription' ); ?></p></div>
+			<?php endif; ?>
 			<?php if ( array() !== $critical_notices ) : ?>
 				<section class="bs-admin-critical" aria-labelledby="botsubscription-critical-heading">
 					<h2 id="botsubscription-critical-heading"><?php esc_html_e( 'Critical issues', 'botsubscription' ); ?></h2>
@@ -304,9 +308,14 @@ final class AdminPage {
 		<?php
 	}
 
-	/** @return array<int, string> */
-	private function account_page_choices( int $checkout_id ): array {
-		$pages = get_pages(
+	/**
+	 * @param int[] $excluded Pages assigned to other sections.
+	 * @param int[] $selected Current assignments.
+	 * @return array<int, string>
+	 */
+	private function page_choices( array $excluded, array $selected ): array {
+		$excluded[] = PortalPages::posts_page_id();
+		$pages      = get_pages(
 			array(
 				'post_status' => array( 'publish', 'draft', 'pending', 'private', 'future' ),
 			)
@@ -315,14 +324,21 @@ final class AdminPage {
 		$choices      = array();
 		$child_depths = array();
 		foreach ( $pages as $page ) {
-			// Keep child pages selectable even when their parent is the checkout.
+			// Keep child pages selectable even when their parent is excluded.
 			$depth                     = $child_depths[ $page->post_parent ] ?? 0;
 			$child_depths[ $page->ID ] = $depth + 1;
-			if ( $checkout_id === (int) $page->ID ) {
+			if ( in_array( (int) $page->ID, $excluded, true ) ) {
 				continue;
 			}
 			$title                = get_the_title( $page );
 			$choices[ $page->ID ] = str_repeat( '&nbsp;&nbsp;', $depth ) . ( '' === $title ? __( '(no title)', 'botsubscription' ) : $title );
+		}
+		// Hierarchical queries can omit a page if its parent is missing.
+		foreach ( $selected as $id ) {
+			if ( $id > 0 && ! isset( $choices[ $id ] ) && ! in_array( $id, $excluded, true ) && 'page' === get_post_type( $id ) && 'trash' !== get_post_status( $id ) ) {
+				$title          = get_the_title( $id );
+				$choices[ $id ] = '' === $title ? __( '(no title)', 'botsubscription' ) : $title;
+			}
 		}
 		return $choices;
 	}
@@ -330,7 +346,7 @@ final class AdminPage {
 	private function account_pages_form( PortalPages $portal ): void {
 		$ids     = $portal->assigned();
 		$links   = $portal->permalinks();
-		$choices = $this->account_page_choices( $ids['checkout'] );
+		$choices = $this->page_choices( array( $ids['checkout'] ), $ids );
 		?>
 		<h2 id="botsubscription-account-pages"><?php esc_html_e( 'Page assignments', 'botsubscription' ); ?></h2>
 		<p><?php esc_html_e( 'Select a different WordPress page for each section or publish the missing pages with a checkout block. Assigned pages keep their content. You can rename them and edit their permalinks in Pages.', 'botsubscription' ); ?></p>
@@ -349,7 +365,12 @@ final class AdminPage {
 								<?php endforeach; ?>
 							</select>
 							<?php if ( isset( $ids[ $slug ] ) ) : ?>
-								<a href="<?php echo esc_url( (string) get_edit_post_link( $ids[ $slug ], '' ) ); ?>"><?php esc_html_e( 'Edit', 'botsubscription' ); ?></a>
+								<?php $edit_url = (string) get_edit_post_link( $ids[ $slug ], '' ); ?>
+								<?php if ( '' !== $edit_url ) : ?>
+									<a href="<?php echo esc_url( $edit_url ); ?>"><?php esc_html_e( 'Edit', 'botsubscription' ); ?></a>
+								<?php else : ?>
+									<?php esc_html_e( 'Ask a page editor to update this page.', 'botsubscription' ); ?>
+								<?php endif; ?>
 								<?php if ( isset( $links[ $slug ] ) ) : ?>
 									<a href="<?php echo esc_url( $links[ $slug ] ); ?>"><?php esc_html_e( 'View', 'botsubscription' ); ?></a>
 								<?php else : ?>
@@ -377,19 +398,24 @@ final class AdminPage {
 		if ( ! isset( $portal->permalinks()['checkout'] ) || ( $publish && ! current_user_can( 'publish_pages' ) ) ) {
 			$this->redirect( 'invalid_page', 'pages' );
 		}
-		$ids = array();
+		$ids = $settings['account_page_ids'];
 		foreach ( PortalPages::sections() as $slug => $label ) {
-			$id = isset( $_POST['account_pages'][ $slug ] ) ? absint( $_POST['account_pages'][ $slug ] ) : 0;
-			if ( ! $id ) {
+			if ( ! isset( $_POST['account_pages'][ $slug ] ) ) {
 				continue;
 			}
-			if ( $id === (int) $settings['checkout_page_id'] || in_array( $id, $ids, true ) || 'page' !== get_post_type( $id )
-				|| 'trash' === get_post_status( $id ) || ! current_user_can( 'edit_post', $id ) ) {
+			$id = absint( $_POST['account_pages'][ $slug ] );
+			if ( ! $id ) {
+				unset( $ids[ $slug ] );
+				continue;
+			}
+			$changed = (int) ( $settings['account_page_ids'][ $slug ] ?? 0 ) !== $id;
+			if ( $id === (int) $settings['checkout_page_id'] || PortalPages::posts_page_id() === $id || 'page' !== get_post_type( $id )
+				|| 'trash' === get_post_status( $id ) || ( $changed && ! current_user_can( 'edit_post', $id ) ) ) {
 				$this->redirect( 'invalid_account_pages', 'pages' );
 			}
 			$ids[ $slug ] = $id;
 		}
-		$settings['account_page_ids'] = $publish ? $ids + $settings['account_page_ids'] : $ids;
+		$settings['account_page_ids'] = $ids;
 		if ( count( array_unique( $settings['account_page_ids'] ) ) !== count( $settings['account_page_ids'] ) ) {
 			$this->redirect( 'invalid_account_pages', 'pages' );
 		}
@@ -416,9 +442,12 @@ final class AdminPage {
 
 		$next = $current;
 		if ( '' === $section || 'checkout' === $section ) {
-			$page_id = isset( $_POST['checkout_page_id'] ) ? absint( $_POST['checkout_page_id'] ) : 0;
-			if ( $page_id > 0 && ( in_array( $page_id, $current['account_page_ids'], true ) || 'page' !== get_post_type( $page_id ) || 'trash' === get_post_status( $page_id ) ) ) {
+			$page_id = isset( $_POST['checkout_page_id'] ) ? absint( $_POST['checkout_page_id'] ) : (int) $current['checkout_page_id'];
+			if ( $page_id > 0 && ( PortalPages::posts_page_id() === $page_id || in_array( $page_id, $current['account_page_ids'], true ) || 'page' !== get_post_type( $page_id ) || 'trash' === get_post_status( $page_id ) ) ) {
 				$this->redirect( 'invalid_page', 'checkout' );
+			}
+			if ( $page_id > 0 && $page_id !== (int) $current['checkout_page_id'] && ! current_user_can( 'edit_post', $page_id ) ) {
+				$this->redirect( 'checkout_design_forbidden', 'checkout' );
 			}
 			$next['checkout_page_id']  = $page_id;
 			$next['hide_coupon_field'] = isset( $_POST['hide_coupon_field'] );
@@ -598,8 +627,10 @@ final class AdminPage {
 			'webhook_test_failed'                      => array( 'error', __( 'The test webhook could not be scheduled.', 'botsubscription' ) ),
 			'webhook_missing'                          => array( 'error', __( 'No webhook is registered for this site. Automatic recovery will keep retrying while the verified connection remains active.', 'botsubscription' ) ),
 			'webhook_removed'                          => array( 'warning', __( 'The webhook connection was removed and automatic repair was paused. Register it again, or remove the saved credentials now.', 'botsubscription' ) ),
-			'webhook_deletion_failed'                  => array( 'error', __( 'The upstream webhook could not be removed.', 'botsubscription' ) ),
+			'webhook_deletion_failed'                  => array( 'error', __( 'Webhook removal could not be confirmed. Check the connection and the saved API key’s webhook deletion permission. If the key was revoked, contact BotSubscription support. You must remove the webhook before disconnecting.', 'botsubscription' ) ),
+			'webhook_key_unreadable'                   => array( 'error', __( 'WordPress could not read the saved API key. Restore the original WordPress authentication keys if available, then try again. If recovery is unavailable, contact BotSubscription support. The webhook must be removed before disconnecting.', 'botsubscription' ) ),
 			'reconciliation_scheduled'                 => array( 'success', __( 'Pending checkout reconciliation was scheduled.', 'botsubscription' ) ),
+			'reconciliation_queued'                    => array( 'info', __( 'A manual check of pending payments is already scheduled.', 'botsubscription' ) ),
 			'reconciliation_failed'                    => array( 'error', __( 'Pending checkout reconciliation could not be scheduled.', 'botsubscription' ) ),
 			'schedules_restored'                       => array( 'success', __( 'Missing local schedules were restored. Existing tasks were preserved; execution still needs to be verified.', 'botsubscription' ) ),
 			'schedules_restore_failed'                 => array( 'error', __( 'One or more local schedules could not be restored. Ask your host to check WordPress cron and retry.', 'botsubscription' ) ),
@@ -721,7 +752,7 @@ final class AdminPage {
 		}
 
 		if ( 'CREDENTIAL_DECRYPTION_FAILED' === $code ) {
-			return __( 'The saved API key can no longer be decrypted. Remove the saved credentials, then connect the project again.', 'botsubscription' );
+			return __( 'The saved API key can no longer be decrypted. If a webhook is registered, restore the original WordPress authentication keys or contact BotSubscription support. Remove the webhook before disconnecting and reconnecting the project.', 'botsubscription' );
 		}
 
 		if ( 1 === preg_match( '/(?:MALFORMED|INVALID|INCONSISTENT|RESPONSE_TOO_LARGE|CATALOG_LIMIT)/', $code ) ) {

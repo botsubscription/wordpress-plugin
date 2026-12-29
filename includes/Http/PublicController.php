@@ -125,14 +125,14 @@ final class PublicController {
 			)
 		);
 
-		// Public: visitors need the login options before they have an account session. Customer data is added only after login.
+		// Visitors need login options before signing in. The response is private to the checkout origin.
 		register_rest_route(
 			PluginConfiguration::REST_NAMESPACE,
 			'/bootstrap',
 			array(
 				'methods'             => 'GET',
 				'callback'            => array( $this, 'bootstrap' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_browser_read' ),
 			)
 		);
 
@@ -162,14 +162,14 @@ final class PublicController {
 			)
 		);
 
-		// Public: returns only the visitor's own CSRF token, which the browser must send with every POST request.
+		// Login exchange needs a CSRF token before a customer session exists.
 		register_rest_route(
 			PluginConfiguration::REST_NAMESPACE,
 			'/auth/context',
 			array(
 				'methods'             => 'GET',
 				'callback'            => array( $this, 'auth_context' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => array( $this, 'permit_browser_read' ),
 			)
 		);
 
@@ -223,10 +223,19 @@ final class PublicController {
 	public function permit_customer( WP_REST_Request $request ): bool|WP_Error {
 		$permission = $this->permit_session( $request );
 
-		return true === $permission ? $this->permit_customer_read() : $permission;
+		return true === $permission ? $this->permit_customer_read( $request ) : $permission;
 	}
 
-	public function permit_customer_read(): bool|WP_Error {
+	public function permit_browser_read( WP_REST_Request $request ): bool|WP_Error {
+		return $this->session->verify_read( $request ) ? true : $this->error( 'ORIGIN_CHECK_FAILED', 403 );
+	}
+
+	public function permit_customer_read( WP_REST_Request $request ): bool|WP_Error {
+		$permission = $this->permit_browser_read( $request );
+		if ( true !== $permission ) {
+			return $permission;
+		}
+
 		if ( ! $this->configured() ) {
 			return $this->error( 'CONFIGURATION_REQUIRED', 503 );
 		}
@@ -714,8 +723,13 @@ final class PublicController {
 			return $this->error( 'INVALID_REQUEST', 400 );
 		}
 		try {
-			$result = $this->attempts->lookup( $input, $hash, $balance ? 'balance' : 'plan' );
+			$customer = $this->auth->require_context( $hash );
+			$result   = $this->attempts->lookup( $input, $hash, $customer, $balance ? 'balance' : 'plan' );
 			return null === $result ? $this->response( array( 'waiting' => true ), 202 ) : $this->response( $result );
+		} catch ( ApiException $exception ) {
+			return $this->api_error( $exception );
+		} catch ( AuthException $exception ) {
+			return $this->auth_error( $exception );
 		} catch ( CheckoutException $exception ) {
 			return $this->checkout_error( $exception );
 		} catch ( Throwable $exception ) {
@@ -788,7 +802,13 @@ final class PublicController {
 			return $this->api_error( $exception );
 		} catch ( CheckoutException $exception ) {
 			$status = $exception->http_status();
-			return $this->checkout_error( $exception );
+			$error  = $this->checkout_error( $exception );
+			if ( $balance && $exception->method_rejected_before_submission ) {
+				$error->add_data( $error->get_error_data() + array( 'method_rejected_before_submission' => true ) );
+			} elseif ( ! $balance && $exception->hosted_plan_rejected ) {
+				$error->add_data( $error->get_error_data() + array( 'hosted_plan_rejected' => true ) );
+			}
+			return $error;
 		} catch ( AuthException $exception ) {
 			$status = $exception->http_status();
 			return $this->auth_error( $exception );
@@ -822,9 +842,11 @@ final class PublicController {
 		}
 
 		try {
-			$result = $this->attempts->status(
+			$customer = $this->auth->require_context( $session_hash );
+			$result   = $this->attempts->status(
 				(string) $request->get_param( 'attempt_id' ),
 				$session_hash,
+				$customer,
 				$manual
 			);
 
@@ -1006,7 +1028,7 @@ final class PublicController {
 			'WEBSITE_PENDING' => __( 'Checkout is waiting for website verification. Please try again later.', 'botsubscription' ),
 			'CONFIGURATION_REQUIRED', 'PROJECT_NOT_CONFIGURED' => __( 'Checkout is not configured on this site.', 'botsubscription' ),
 			'HTTPS_REQUIRED' => __( 'Checkout requires HTTPS on this site.', 'botsubscription' ),
-			'CSRF_CHECK_FAILED', 'SESSION_REQUIRED' => __( 'Your checkout session could not be verified. Refresh the page and try again.', 'botsubscription' ),
+			'ORIGIN_CHECK_FAILED', 'CSRF_CHECK_FAILED', 'SESSION_REQUIRED' => __( 'Your checkout session could not be verified. Refresh the page and try again.', 'botsubscription' ),
 			'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_INVALID' => __( 'Please log in to continue.', 'botsubscription' ),
 			'INVALID_LOGIN_PLATFORM', 'LOGIN_PLATFORM_NOT_AVAILABLE' => __( 'The selected login option is not available on this site.', 'botsubscription' ),
 			'LOGIN_REDIRECT_NOT_ALLOWED', 'LOGIN_RETURN_URL_UNAVAILABLE' => __( 'Login isn’t set up for this site yet. Please contact the site owner.', 'botsubscription' ),
@@ -1028,7 +1050,7 @@ final class PublicController {
 			'INVALID_PAYMENT_TYPE', 'PAYMENT_TYPE_NOT_SUPPORTED' => __( 'The selected payment type is not available for this payment option.', 'botsubscription' ),
 			'INVALID_COUPON_CODE' => __( 'Enter a valid coupon code.', 'botsubscription' ),
 			'COUPON_NOT_APPLICABLE' => __( 'This coupon cannot be applied to the selected plan.', 'botsubscription' ),
-			'ATTEMPT_NOT_FOUND' => __( 'We can’t find this payment in this browser. If you started it on another device or browser, check it there.', 'botsubscription' ),
+			'ATTEMPT_NOT_FOUND' => __( 'We can’t show this payment here. Check its status in the browser where you started it before paying again.', 'botsubscription' ),
 			'UPSTREAM_UNAVAILABLE', 'MALFORMED_RESPONSE', 'INVALID_RESPONSE_SHAPE', 'INVALID_CHECKOUT_RESPONSE', 'RESPONSE_TOO_LARGE' => __( 'Checkout is temporarily unavailable. Please try again.', 'botsubscription' ),
 			'UNAUTHORIZED', 'FORBIDDEN' => __( 'Checkout isn’t available on this site right now. Please contact the site owner.', 'botsubscription' ),
 			'RATE_LIMITED', 'UPSTREAM_ERROR' => __( 'Checkout is temporarily busy. Please wait and try again.', 'botsubscription' ),

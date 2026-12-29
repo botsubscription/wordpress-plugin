@@ -21,7 +21,7 @@ final class Logger {
 	 * @param array<string, mixed> $context Safe structured context.
 	 */
 	public function debug( string $category, array $context = array() ): void {
-		if ( ! $this->options->debug_enabled() ) {
+		if ( ! defined( 'WP_DEBUG' ) || ! WP_DEBUG || ! defined( 'WP_DEBUG_LOG' ) || ! WP_DEBUG_LOG || ! $this->options->debug_enabled() ) {
 			return;
 		}
 

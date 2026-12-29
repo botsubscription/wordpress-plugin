@@ -10,7 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-$botsubscription_checkout_host = WebsiteProof::hostname( home_url( '/' ) );
+$botsubscription_checkout_home = home_url( '/' );
+$botsubscription_checkout_host = WebsiteProof::hostname( $botsubscription_checkout_home );
 ?>
 <div class="bs-admin-columns bs-website">
 	<section class="bs-admin-card">
@@ -83,6 +84,17 @@ $botsubscription_checkout_host = WebsiteProof::hostname( home_url( '/' ) );
 		<?php endif; ?>
 		<p><?php esc_html_e( 'The owner can approve in Telegram, Discord or the email we send. Email links expire in 30 minutes. Keep the verification URL accessible for future checks.', 'botsubscription' ); ?></p>
 		<code><?php echo esc_html( WebsiteProof::PATH ); ?></code>
+		<?php if ( '' !== trim( (string) wp_parse_url( $botsubscription_checkout_home, PHP_URL_PATH ), '/' ) ) : ?>
+			<div class="notice notice-warning inline">
+				<p>
+					<?php if ( is_multisite() && ! is_main_site() ) : ?>
+						<?php esc_html_e( 'Verification uses the domain root. On a shared domain the main site usually receives this request. Give this site its own subdomain or mapped domain so it can answer directly.', 'botsubscription' ); ?>
+					<?php else : ?>
+						<?php esc_html_e( 'Verification uses the domain root. Ask your host to route the path above to this WordPress site without redirects or caching. Keep the query string intact.', 'botsubscription' ); ?>
+					<?php endif; ?>
+				</p>
+			</div>
+		<?php endif; ?>
 	</section>
 </div>
 <?php

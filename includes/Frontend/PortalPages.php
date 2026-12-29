@@ -14,6 +14,10 @@ final class PortalPages {
 	public function __construct( private readonly OptionRepository $options ) {
 	}
 
+	public static function posts_page_id(): int {
+		return 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_for_posts' ) : 0;
+	}
+
 	/** @return array<string, string> */
 	public static function sections(): array {
 		return array(
@@ -30,10 +34,12 @@ final class PortalPages {
 	/** @return array<string, int> */
 	public function assigned(): array {
 		$options = $this->options->all();
-		$ids     = array( 'checkout' => (int) $options['checkout_page_id'] );
+		$posts   = self::posts_page_id();
+		$home    = (int) $options['checkout_page_id'];
+		$ids     = array( 'checkout' => $home === $posts ? 0 : $home );
 		foreach ( self::sections() as $slug => $label ) {
 			$id = (int) ( $options['account_page_ids'][ $slug ] ?? 0 );
-			if ( $id > 0 && ! in_array( $id, $ids, true ) && 'page' === get_post_type( $id ) && 'trash' !== get_post_status( $id ) ) {
+			if ( $id > 0 && $id !== $posts && ! in_array( $id, $ids, true ) && 'page' === get_post_type( $id ) && 'trash' !== get_post_status( $id ) ) {
 				$ids[ $slug ] = $id;
 			}
 		}

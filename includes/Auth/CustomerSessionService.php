@@ -38,13 +38,17 @@ final class CustomerSessionService {
 	) {
 	}
 
-	/** Local ownership check for reading a saved attempt. Never authorizes an upstream call. */
+	/** Preliminary REST permission check. Sensitive reads also require a verified customer context. */
 	public function local_customer_hash( string $session_hash ): ?string {
 		$row = $this->sessions->find( $session_hash );
 		return null !== $row && $this->options->project_id() === $row['project_id'] ? (string) $row['customer_hash'] : null;
 	}
 
 	public function context( string $session_hash, ?CheckoutTiming $timing = null ): CustomerContext {
+		return $this->verified_context( $session_hash, $timing ) ?? $this->unauthenticated_context();
+	}
+
+	private function verified_context( string $session_hash, ?CheckoutTiming $timing ): ?CustomerContext {
 		$this->assert_session_hash( $session_hash );
 		$row   = $this->sessions->find( $session_hash );
 		$token = '';
@@ -54,7 +58,7 @@ final class CustomerSessionService {
 				$this->sessions->delete( $session_hash );
 			}
 
-			return $this->unauthenticated_context();
+			return null;
 		}
 
 		try {
@@ -69,11 +73,11 @@ final class CustomerSessionService {
 			}
 
 			// Another tab can log out while this request waits for the API.
-			return $this->store_context( $session_hash, $context, $response, $token, false ) ? $context : $this->unauthenticated_context();
+			return $this->store_context( $session_hash, $context, $response, $token, false ) ? $context : null;
 		} catch ( ApiException $exception ) {
 			if ( 401 === $exception->http_status() ) {
 				$this->sessions->delete( $session_hash );
-				return $this->unauthenticated_context();
+				return null;
 			}
 
 			throw $exception;
@@ -85,7 +89,7 @@ final class CustomerSessionService {
 				throw $exception;
 			}
 
-			return $this->unauthenticated_context();
+			return null;
 		} finally {
 			if ( '' !== $token ) {
 				$this->clear_secret( $token );
@@ -94,9 +98,9 @@ final class CustomerSessionService {
 	}
 
 	public function require_context( string $session_hash, ?CheckoutTiming $timing = null ): CustomerContext {
-		$context = $this->context( $session_hash, $timing );
+		$context = $this->verified_context( $session_hash, $timing );
 
-		if ( ! $context->authenticated() ) {
+		if ( null === $context ) {
 			throw new AuthException( 'Log in to BotSubscription before starting checkout.', 'AUTHENTICATION_REQUIRED', 401 );
 		}
 

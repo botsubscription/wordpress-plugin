@@ -18,7 +18,7 @@ $updated = wp_update_post(
 	array(
 		'ID'           => $page_id,
 		'post_name'    => 'checkout',
-		'post_content' => '<p>Selected checkout page content.</p>',
+		'post_content' => wp_slash( '<p>Selected checkout page content. C:\Example\Files [[botsubscription_checkout]]</p><!-- wp:paragraph {"anchor":"a\u003cb"} /-->' ),
 		'post_status'  => 'publish',
 	),
 	true
@@ -103,7 +103,7 @@ remove_filter( 'should_load_block_assets_on_demand', '__return_false', PHP_INT_M
 
 $template_filter = static function ( string $path, array $attributes ): string {
 	unset( $path, $attributes );
-	return '/tests/fixtures/theme/checkout.php';
+	return dirname( __DIR__ ) . '/fixtures/theme/checkout.php';
 };
 $before_hook     = static function ( array $attributes, string $instance_id ): void {
 	unset( $attributes, $instance_id );

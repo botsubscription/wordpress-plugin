@@ -33,17 +33,22 @@ final class PublicSession {
 		return $this->issue();
 	}
 
+	private function cookie_name(): string {
+		return is_multisite() ? self::COOKIE_NAME . '_' . get_current_blog_id() : self::COOKIE_NAME;
+	}
+
 	private function issue(): string {
 		if ( headers_sent() ) {
 			throw new RuntimeException( 'The checkout session could not be started after response headers were sent.' );
 		}
 
+		$name   = $this->cookie_name();
 		$token  = $this->base64url( random_bytes( self::TOKEN_BYTES ) );
 		$path   = defined( 'COOKIEPATH' ) && COOKIEPATH ? (string) COOKIEPATH : '/';
 		$domain = defined( 'COOKIE_DOMAIN' ) ? (string) COOKIE_DOMAIN : '';
 
 		$issued = setcookie(
-			self::COOKIE_NAME,
+			$name,
 			$token,
 			array(
 				'expires'  => time() + ( $this->retention_days() * DAY_IN_SECONDS ),
@@ -59,18 +64,19 @@ final class PublicSession {
 			throw new RuntimeException( 'The checkout session cookie could not be issued.' );
 		}
 
-		$_COOKIE[ self::COOKIE_NAME ] = $token;
+		$_COOKIE[ $name ] = $token;
 
 		return $token;
 	}
 
 	public function current(): ?string {
-		if ( ! is_string( $_COOKIE[ self::COOKIE_NAME ] ?? null ) ) {
+		$name = $this->cookie_name();
+		if ( ! is_string( $_COOKIE[ $name ] ?? null ) ) {
 			return null;
 		}
 
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Reject invalid tokens without normalizing them into valid session IDs.
-		$token = wp_unslash( $_COOKIE[ self::COOKIE_NAME ] );
+		$token = wp_unslash( $_COOKIE[ $name ] );
 
 		return 1 === preg_match( '/^[A-Za-z0-9_-]{43}$/D', $token ) ? $token : null;
 	}
@@ -81,6 +87,22 @@ final class PublicSession {
 
 	public function csrf_token( string $token ): string {
 		return $this->base64url( hash_hmac( 'sha256', 'csrf|' . $token, wp_salt( 'nonce' ), true ) );
+	}
+
+	public function verify_read( WP_REST_Request $request ): bool {
+		$site = $request->get_header( 'sec-fetch-site' );
+		if ( null !== $site && ! in_array( $site, array( 'same-origin', 'none' ), true ) ) {
+			return false;
+		}
+		if ( array_key_exists( '_jsonp', $request->get_query_params() ) ) {
+			return false;
+		}
+
+		// Same-origin GETs can omit Origin and payment return pages suppress Referer.
+		if ( null === $request->get_header( 'origin' ) && null === $request->get_header( 'referer' ) ) {
+			return true;
+		}
+		return $this->same_origin( $request );
 	}
 
 	public function verify_mutation( WP_REST_Request $request ): bool {
@@ -100,15 +122,18 @@ final class PublicSession {
 	private function same_origin( WP_REST_Request $request ): bool {
 		$source = $request->get_header( 'origin' );
 
-		if ( ! is_string( $source ) || '' === $source ) {
+		if ( null === $source ) {
 			$source = $request->get_header( 'referer' );
+		} elseif ( ! preg_match( '#^https?://[^/?\#@,\s]+/?$#iD', $source ) ) {
+			return false;
 		}
 
 		if ( ! is_string( $source ) || '' === $source ) {
 			return false;
 		}
 
-		return hash_equals( $this->origin( home_url( '/' ) ), $this->origin( $source ) );
+		$expected = $this->origin( home_url( '/' ) );
+		return '' !== $expected && hash_equals( $expected, $this->origin( $source ) );
 	}
 
 	private function origin( string $url ): string {

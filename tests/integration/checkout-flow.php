@@ -61,7 +61,7 @@ delete_transient( 'botsubscription_checkout_storefront' );
 
 $checkout_page_id = (int) ( $settings['checkout_page_id'] ?? 0 );
 $page_link_filter = static function ( string $url, int $page_id ) use ( $checkout_page_id ): string {
-	return $checkout_page_id === $page_id ? set_url_scheme( $url, 'http' ) : $url;
+	return $checkout_page_id === $page_id ? add_query_arg( 'lang', 'en', set_url_scheme( $url, 'http' ) ) : $url;
 };
 add_filter( 'page_link', $page_link_filter, 10, 2 );
 
@@ -464,7 +464,7 @@ $filter = static function (
 
 	if ( 'GET' === $method && str_contains( $url, '/payment-requests/' . $payment_request_id ) ) {
 		++$counts['status'];
-		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $api_key, 'project payment recovery keeps the unrestricted project key server-side' );
+		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'interactive status reads use the customer token' );
 		return $http_response(
 			200,
 			array(
@@ -764,7 +764,8 @@ $assert( 403 === $lookup( $lookup_input, 'bad' )->get_status(), 'lookup requires
 $assert( 400 === $lookup( $lookup_input + array( 'customer_id' => 'ignored' ) )->get_status(), 'lookup rejects ownership selectors' );
 $before_lookup = $counts;
 $waiting       = $lookup( $lookup_input );
-$assert( 202 === $waiting->get_status() && true === $waiting->get_data()['data']['waiting'] && $counts === $before_lookup, 'lookup waits locally before the attempt exists' );
+++$before_lookup['customer_session'];
+$assert( 202 === $waiting->get_status() && true === $waiting->get_data()['data']['waiting'] && $counts === $before_lookup, 'lookup checks only the customer session before the attempt exists' );
 
 $create_response = rest_do_request( $create_request );
 $assert( 201 === $create_response->get_status(), 'attempt creation succeeds' );
@@ -779,7 +780,8 @@ $before_lookup = $counts;
 $recovered     = $lookup( $lookup_input );
 $lookup_data   = $recovered->get_data()['data'];
 $assert( $lookup_data['poll_after'] <= $create_data['poll_after'], 'lookup reports the remaining wait' );
-$assert( array_replace( $lookup_data, array( 'poll_after' => $create_data['poll_after'] ) ) === $create_data && $counts === $before_lookup, 'lookup returns the original payment without a second API call' );
+++$before_lookup['customer_session'];
+$assert( array_replace( $lookup_data, array( 'poll_after' => $create_data['poll_after'] ) ) === $create_data && $counts === $before_lookup, 'lookup verifies the customer without repeating the payment' );
 $assert( 409 === $lookup( array_merge( $lookup_input, array( 'pay_currency' => 'EUR' ) ) )->get_status(), 'lookup rejects changed checkout details' );
 $timing = \BotSubscription\Checkout\Support\CheckoutTiming::recent()[0];
 $assert( 201 === $timing['status'] && isset( $timing['steps']['startup'], $timing['steps']['session'], $timing['steps']['identity'], $timing['steps']['website'], $timing['steps']['catalog'], $timing['steps']['payment'], $timing['steps']['result'] ), 'timing separates local checks from payment creation' );
@@ -802,6 +804,7 @@ $assert( null === $row['request_payload'], 'request projection is cleared after 
 $assert( ! str_contains( wp_json_encode( $row ), 'buyer@example.invalid' ), 'attempt record contains no plaintext email' );
 
 $status_request = new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $attempt_id );
+require __DIR__ . '/payment-access.php';
 $manual_request = clone $status_request;
 $manual_request->set_header( 'X-BotSubscription-Refresh', '1' );
 $mode         = 'pending';
@@ -809,8 +812,29 @@ $before_reads = $counts['status'];
 $wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() + 55 ) ), array( 'attempt_id' => $attempt_id ) );
 $remaining = rest_do_request( $status_request )->get_data()['data']['poll_after'];
 $assert( $remaining > 50 && $remaining <= 55 && $before_reads === $counts['status'], 'automatic checks respect the stored next read time' );
-$assert( 200 === rest_do_request( $manual_request )->get_status() && $before_reads + 1 === $counts['status'], 'a manual check reads the known upstream payment early' );
-$assert( 429 === rest_do_request( $manual_request )->get_status() && $before_reads + 1 === $counts['status'], 'manual checks have a separate cooldown' );
+$manual_key       = 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'manual_status|' . $authenticated_session_hash ), 0, 40 );
+$cooldown         = array();
+$capture_cooldown = static function ( array $state, int $ttl ) use ( &$cooldown, $assert ): void {
+	$assert( 5 === $ttl && 1 === $state['count'], 'manual status allows one check every five seconds' );
+	$cooldown = $state;
+};
+add_action( 'set_transient_' . $manual_key, $capture_cooldown, 10, 2 );
+$started = time();
+try {
+	$assert( 200 === rest_do_request( $manual_request )->get_status() && $before_reads + 1 === $counts['status'], 'a manual check reads the known upstream payment early' );
+} finally {
+	remove_action( 'set_transient_' . $manual_key, $capture_cooldown );
+}
+$assert( isset( $cooldown['expires_at'] ) && $cooldown['expires_at'] >= $started + 5 && $cooldown['expires_at'] <= time() + 5, 'manual cooldown expiry matches its five-second window' );
+
+// The first upstream read may take longer than the cooldown. Exercise a second request inside that window.
+$active_cooldown = static fn (): array => array_merge( $cooldown, array( 'expires_at' => time() + 5 ) );
+add_filter( 'pre_transient_' . $manual_key, $active_cooldown );
+try {
+	$assert( 429 === rest_do_request( $manual_request )->get_status() && $before_reads + 1 === $counts['status'], 'manual checks have a separate cooldown' );
+} finally {
+	remove_filter( 'pre_transient_' . $manual_key, $active_cooldown );
+}
 $wpdb->update(
 	Schema::attempts_table(),
 	array(
@@ -819,7 +843,7 @@ $wpdb->update(
 	),
 	array( 'attempt_id' => $attempt_id )
 );
-delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'manual_status|' . $authenticated_session_hash ), 0, 40 ) );
+delete_transient( $manual_key );
 $backoff = rest_do_request( $manual_request )->get_data()['data'];
 $assert( $backoff['stale'] && $backoff['poll_after'] > 45 && $before_reads + 1 === $counts['status'], 'cached status remains stale during upstream backoff' );
 foreach ( array( 'pending', 'authorized' ) as $mode ) {
@@ -954,7 +978,9 @@ $paddle_url      = (string) ( $paddle_data['action']['url'] ?? '' );
 $assert( 201 === $paddle_response->get_status(), 'Paddle checkout creation succeeds' );
 $assert( 'redirect' === ( $paddle_data['action']['type'] ?? '' ), 'Paddle response maps to a redirect action' );
 $assert( str_starts_with( $paddle_url, ApiConfiguration::base_url() . '/v2/paddle-checkout/' ), 'Paddle relay stays on the configured API origin' );
-$assert( str_contains( $paddle_url, 'successUrl=' ), 'Paddle relay receives a site-generated return URL' );
+parse_str( (string) wp_parse_url( $paddle_url, PHP_URL_QUERY ), $relay_query );
+$expected_return = ( new \BotSubscription\Checkout\Security\UrlPolicy( new OptionRepository() ) )->return_url( $paddle_data['attempt_id'], 'success' );
+$assert( 2 === count( $relay_query ) && 'synthetic-paddle-transaction' === $relay_query['_ptxn'] && $expected_return === $relay_query['successUrl'], 'Paddle receives the complete nested checkout URL after decoding once' );
 
 $mode                 = 'synchronous';
 $synchronous_response = rest_do_request( $attempt_request( '80000000-0000-4000-8000-000000000004' ) );
@@ -1013,9 +1039,11 @@ $_COOKIE[ $cookie_name ] = str_repeat( 'A', 43 );
 $assert( 401 === rest_do_request( $status_request )->get_status(), 'payment status requires a customer login' );
 $foreign_sessions = new CustomerSessionRepository();
 $foreign_hash     = $browser_session->hash( $_COOKIE[ $cookie_name ] );
-$foreign_sessions->save( $foreign_hash, $project_id, str_repeat( '0', 64 ), 'discord', $protector->encrypt( 'synthetic.foreign.signature' ), gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ) );
+$foreign_sessions->save( $foreign_hash, $project_id, $expected_customer_hash, 'discord', $protector->encrypt( $customer_token ), gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ) );
+$signed_in_elsewhere = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/bootstrap' ) )->get_data()['data'];
+$assert( $signed_in_elsewhere['authentication']['authenticated'] && null === $signed_in_elsewhere['active_attempt_id'], 'another signed-in browser cannot discover the original browser’s attempts' );
 for ( $read = 0; $read < 60; ++$read ) {
-	$assert( 404 === rest_do_request( $status_request )->get_status(), 'another customer cannot read the attempt' );
+	$assert( 404 === rest_do_request( $status_request )->get_status(), 'another browser session cannot read the attempt' );
 }
 $limited_status = rest_do_request( $status_request );
 $assert( 429 === $limited_status->get_status() && ( $limited_status->get_data()['data']['retry_after_seconds'] ?? 0 ) > 0, 'excess status reads return a bounded retry delay' );
