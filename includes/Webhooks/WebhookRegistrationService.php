@@ -52,7 +52,8 @@ final class WebhookRegistrationService {
 				$settings,
 				'' !== $exception->diagnostic_code() ? $exception->diagnostic_code() : $exception->error_code(),
 				$exception->http_status(),
-				$exception->request_id()
+				$exception->request_id(),
+				$exception->retry_after_seconds()
 			);
 			throw $exception;
 		}
@@ -196,7 +197,7 @@ final class WebhookRegistrationService {
 	/**
 	 * @param array<string, mixed> $settings Current settings.
 	 */
-	private function record_failure( array $settings, string $code, int $http_status = 0, string $request_id = '' ): void {
+	private function record_failure( array $settings, string $code, int $http_status = 0, string $request_id = '', ?int $retry_after = null ): void {
 		$fields = array(
 			'webhook_auto_repair'                   => true,
 			'last_webhook_registration_at'          => gmdate( 'c' ),
@@ -205,7 +206,7 @@ final class WebhookRegistrationService {
 			'last_webhook_registration_request_id'  => substr( sanitize_text_field( $request_id ), 0, 128 ),
 		);
 		if ( $this->options->save_result( $settings, $fields, true ) ) {
-			do_action( 'botsubscription_checkout_webhook_registration_failed' );
+			do_action( 'botsubscription_checkout_webhook_registration_failed', $retry_after );
 		}
 	}
 

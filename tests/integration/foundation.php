@@ -81,12 +81,22 @@ foreach ( ( $wp_filter['admin_init']->callbacks ?? array() ) as $callbacks ) {
 			&& $function[0] instanceof BotSubscription\Checkout\Privacy\PrivacyPolicy
 			&& 'add_policy_content' === $function[1]
 		) {
-			$privacy_registered = true;
+			$privacy_registered = $function;
 		}
 	}
 }
 
-$assert( $privacy_registered, 'privacy policy integration registered' );
+$assert( is_callable( $privacy_registered ), 'privacy policy integration registered' );
+require_once ABSPATH . 'wp-admin/includes/class-wp-privacy-policy-content.php';
+set_current_screen( 'options-privacy' );
+$admin_init = $wp_filter['admin_init'];
+unset( $wp_filter['admin_init'] );
+add_action( 'admin_init', $privacy_registered );
+do_action( 'admin_init' );
+$wp_filter['admin_init'] = $admin_init;
+set_current_screen( 'front' );
+$policy = wp_json_encode( ( new ReflectionProperty( WP_Privacy_Policy_Content::class, 'policy_content' ) )->getValue() );
+$assert( str_contains( $policy, 'billing profile from BotSubscription' ) && str_contains( $policy, 'cryptocurrency payment address' ), 'privacy policy explains billing and hosted QR images' );
 
 $assert( false !== wp_next_scheduled( 'botsubscription_checkout_cleanup' ), 'cleanup scheduled' );
 $assert( false !== wp_next_scheduled( 'botsubscription_checkout_reconcile' ), 'reconciliation scheduled' );

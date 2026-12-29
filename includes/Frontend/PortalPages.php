@@ -32,12 +32,12 @@ final class PortalPages {
 	}
 
 	public function is_assigned( int $page_id ): bool {
-		$options = $this->options->all();
-		if ( $page_id <= 0 || ( $page_id !== (int) $options['checkout_page_id']
-			&& ! in_array( $page_id, array_map( 'intval', (array) $options['account_page_ids'] ), true ) ) ) {
+		if ( $page_id <= 0 ) {
 			return false;
 		}
-		return in_array( $page_id, $this->assigned(), true );
+		return $page_id === $this->checkout_id()
+			|| ( in_array( $page_id, $this->configured_account_ids(), true )
+				&& 'page' === get_post_type( $page_id ) && 'trash' !== get_post_status( $page_id ) );
 	}
 
 	public function checkout_id(): int {
@@ -74,10 +74,13 @@ final class PortalPages {
 		return $ids;
 	}
 
-	/** @return array<string, string> */
-	public function permalinks(): array {
+	/**
+	 * @param array<string,int>|null $assigned Resolved pages for the current render.
+	 * @return array<string, string>
+	 */
+	public function permalinks( ?array $assigned = null ): array {
 		$links = array();
-		foreach ( $this->assigned() as $slug => $id ) {
+		foreach ( $assigned ?? $this->assigned() as $slug => $id ) {
 			if ( $id > 0 && 'publish' === get_post_status( $id ) ) {
 				$url = get_permalink( $id );
 				if ( is_string( $url ) && '' !== $url ) {

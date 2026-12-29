@@ -125,8 +125,20 @@ $loaded = $portal->assigned();
 if ( $wpdb->num_queries > $before + 1 || array_diff_assoc( $assignments, $loaded ) ) {
 	WP_CLI::error( 'Assigned account pages should load together.' );
 }
-foreach ( $assignments as $assignment ) {
+foreach ( $assignments as $slug => $assignment ) {
 	wp_delete_post( $assignment, true );
+	if ( array_key_first( $assignments ) !== $slug && array_key_last( $assignments ) !== $slug ) {
+		continue;
+	}
+	$before = $wpdb->num_queries;
+	$loaded = $portal->assigned();
+	$limit  = array_key_first( $assignments ) === $slug ? 2 : 8;
+	if ( ! $portal->is_assigned( $page_id ) || isset( $loaded[ $slug ] ) || $wpdb->num_queries > $before + $limit ) {
+		WP_CLI::error( 'Checkout detection repeated deleted account page lookups.' );
+	}
+	if ( isset( $portal->permalinks( $loaded )[ $slug ] ) ) {
+		WP_CLI::error( 'Deleted account pages must fall back to checkout.' );
+	}
 }
 wp_delete_post( $unrelated, true );
 update_option( PluginConfiguration::SETTINGS_OPTION, $settings, false );
@@ -179,6 +191,9 @@ add_action( 'botsubscription_checkout_before', $before_hook, 10, 2 );
 add_action( 'botsubscription_checkout_after', $after_hook, 10, 2 );
 $customized = do_shortcode( '[botsubscription_checkout]' );
 $inline     = implode( '', (array) wp_scripts()->get_data( 'botsubscription-checkout', 'before' ) );
+if ( ! str_contains( $inline, 'may start the payment' ) || ! str_contains( $inline, 'may start the top-up' ) || ! str_contains( $inline, 'GB for the United Kingdom' ) ) {
+	WP_CLI::error( 'Payment retry and billing guidance must describe the available actions.' );
+}
 if ( ! str_contains( $inline, 'BotSubscriptionCheckoutConfig' ) || str_contains( $inline, '"siteId":' ) ) {
 	WP_CLI::error( 'Single-site checkout must keep the original tab storage names.' );
 }

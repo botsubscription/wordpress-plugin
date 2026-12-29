@@ -320,7 +320,7 @@ $http_filter = static function ( $preempt, array $request, string $url ) use ( $
 			$fail( 'Loopback checkout must skip webhook registration.' );
 		}
 		if ( 'save_connection_webhook_failed' === $operation ) {
-			return $response(
+			$failure                           = $response(
 				503,
 				array(
 					'ok'         => false,
@@ -329,6 +329,8 @@ $http_filter = static function ( $preempt, array $request, string $url ) use ( $
 					'error'      => array( 'error_code' => 'UPSTREAM_UNAVAILABLE' ),
 				)
 			);
+			$failure['headers']['retry-after'] = '3600';
+			return $failure;
 		}
 
 		$body = json_decode( (string) ( $request['body'] ?? '' ), true );
@@ -416,6 +418,33 @@ $render_admin = static function ( string $section = 'health' ) use ( $protector 
 
 	return (string) ob_get_clean();
 };
+
+if ( 'verify_invalid_origin' === $operation ) {
+	define( 'BOTSUBSCRIPTION_CHECKOUT_DEV_API_ORIGIN', 'http://127.0.0.1:invalid' );
+	$page = wp_insert_post(
+		array(
+			'post_type'   => 'page',
+			'post_title'  => 'Health check',
+			'post_status' => 'publish',
+		)
+	);
+
+	$config                     = ( new OptionRepository() )->all();
+	$config['checkout_page_id'] = $page;
+	add_filter( 'pre_option_' . PluginConfiguration::SETTINGS_OPTION, static fn() => $config );
+	add_filter( 'page_link', static fn() => 'https://store.example.org/checkout/' );
+	add_filter(
+		'pre_option_' . \BotSubscription\Checkout\Auth\WebsiteProof::OPTION,
+		static fn() => array(
+			'project'  => $config['project_id'],
+			'hostname' => 'store.example.org',
+		)
+	);
+	$health = $render_admin();
+	$assert( str_contains( $health, 'Invalid development API override' ) && str_contains( $health, 'Unavailable' ) && str_contains( $health, 'Reconcile pending checkouts' ), 'invalid origin keeps health recovery controls available' );
+	wp_delete_post( $page, true );
+	exit( 0 );
+}
 
 if ( 'verify_proof_routing' === $operation ) {
 	$_SERVER['HTTPS'] = 'on';
@@ -681,7 +710,7 @@ if ( 'verify_saved' === $operation ) {
 	wp_clear_scheduled_hook( PluginConfiguration::RECONCILIATION_HOOK );
 	$assert( false === wp_next_scheduled( PluginConfiguration::RECONCILIATION_HOOK ), 'manual checks masked missing hourly schedule' );
 	wp_clear_scheduled_hook( PluginConfiguration::RECONCILIATION_HOOK, array( 'manual' ) );
-	$save_section = static function ( string $section, string $nonce_section, ?int $page = null ) use ( $assert ): string {
+	$save_section = static function ( string $section, string $nonce_section, ?int $page = null, ?string $snapshot = null ) use ( $assert ): string {
 		$action = 'botsubscription_checkout_save_settings';
 		$_POST  = array(
 			'settings_section'       => $section,
@@ -690,6 +719,9 @@ if ( 'verify_saved' === $operation ) {
 		);
 		if ( null !== $page ) {
 			$_POST['checkout_page_id'] = (string) $page;
+		}
+		if ( null !== $snapshot ) {
+			$_POST['checkout_snapshot'] = $snapshot;
 		}
 		$_REQUEST['_wpnonce'] = wp_create_nonce( $action . '_' . $nonce_section );
 		try {
@@ -718,7 +750,9 @@ if ( 'verify_saved' === $operation ) {
 			'post_title' => 'Checkout draft',
 		)
 	);
-	$assert( $draft > 0 && AdminPage::url( 'checkout', 'saved' ) === $save_section( 'checkout', 'checkout', $draft ), 'could not assign draft' );
+	preg_match( '/name="checkout_snapshot" value="([a-f0-9]+)"/', $render_admin( 'checkout' ), $snapshot );
+	$assert( $draft > 0 && AdminPage::url( 'checkout', 'saved' ) === $save_section( 'checkout', 'checkout', $draft, $snapshot[1] ), 'could not assign draft' );
+	$assert( AdminPage::url( 'checkout', 'checkout_settings_changed' ) === $save_section( 'checkout', 'checkout', 0, $snapshot[1] ), 'a stale settings tab cannot clear the assigned page' );
 	$assert( AdminPage::url( 'checkout', 'saved' ) === $save_section( 'checkout', 'checkout' ), 'checkout settings did not return to the correct page' );
 	$after_checkout = $options->all();
 	$assert( $draft === $after_checkout['checkout_page_id'], 'omitting the selection cleared a draft' );
@@ -727,7 +761,8 @@ if ( 'verify_saved' === $operation ) {
 	$no_editor = $render_admin( 'checkout' );
 	remove_filter( 'get_edit_post_link', $no_link );
 	$assert( ! str_contains( $no_editor, 'href=""' ) && ! str_contains( $no_editor, ConnectionController::PREPARE_DESIGN_ACTION ) && str_contains( $no_editor, 'Ask a page editor' ), 'checkout offered an unavailable editor' );
-	$save_section( 'checkout', 'checkout', 0 );
+	preg_match( '/name="checkout_snapshot" value="([a-f0-9]+)"/', $no_editor, $snapshot );
+	$save_section( 'checkout', 'checkout', 0, $snapshot[1] );
 	$assert( 0 === $options->all()['checkout_page_id'], 'explicitly clearing the selection failed' );
 	$deny_pages = static function ( array $caps ): array {
 		unset( $caps['edit_pages'], $caps['edit_others_pages'] );
@@ -833,7 +868,7 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	$assert( 'UPSTREAM_UNAVAILABLE' === (string) $settings['last_webhook_registration_code'], 'failed automatic webhook registration did not retain its safe error code' );
 	$assert( 503 === (int) $settings['last_webhook_registration_http_status'], 'failed automatic webhook registration did not retain its HTTP status' );
 	$assert( '' !== (string) $settings['last_webhook_registration_request_id'], 'failed automatic webhook registration did not retain its request ID' );
-	$assert( false !== wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ), 'failed automatic webhook registration did not schedule bounded repair' );
+	$assert( wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ) >= strtotime( $settings['last_webhook_registration_at'] ) + 3600, 'first registration failure respects the service retry delay' );
 	$_GET['botsubscription_status'] = 'connection_saved_webhook_failed';
 	$markup                         = $render_admin();
 	$assert( str_contains( $markup, 'webhook registration failed' ), 'automatic webhook failure guidance is missing' );
@@ -1127,8 +1162,21 @@ if ( 'verify_registered' === $operation ) {
 		new WebhookEventRepository(),
 		$traces
 	);
-	$report      = $redactor->redact( $diagnostics->snapshot() );
-	$json        = wp_json_encode( $report, JSON_UNESCAPED_SLASHES );
+	$legacy      = static fn() => array(
+		array(
+			'request'  => array(
+				'url'     => ApiConfiguration::base_url() . '/v2/oauth/exchange',
+				'headers' => array( 'user-AGENT' => 'SyntheticBuyer/1' ),
+			),
+			'response' => array(),
+		),
+	);
+	add_filter( 'pre_option_' . PluginConfiguration::API_DIAGNOSTICS_OPTION, $legacy );
+	$export      = wp_json_encode( $diagnostics->snapshot(), JSON_UNESCAPED_SLASHES );
+	remove_filter( 'pre_option_' . PluginConfiguration::API_DIAGNOSTICS_OPTION, $legacy );
+	$assert( str_contains( $export, '/oauth/exchange' ) && ! str_contains( $export, 'SyntheticBuyer/1' ), 'older exchanges omit the buyer browser header in reports' );
+	$report = $redactor->redact( $diagnostics->snapshot() );
+	$json   = wp_json_encode( $report, JSON_UNESCAPED_SLASHES );
 	$assert( is_string( $json ), 'support report is not serializable' );
 	$assert( 5 === (int) $report['report_version'], 'support report version was not updated' );
 	update_option( 'show_on_front', 'page' );

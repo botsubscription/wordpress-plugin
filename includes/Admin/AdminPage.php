@@ -350,7 +350,7 @@ final class AdminPage {
 		?>
 		<h2 id="botsubscription-account-pages"><?php esc_html_e( 'Page assignments', 'botsubscription' ); ?></h2>
 		<p><?php esc_html_e( 'Select a different WordPress page for each section or publish the missing pages with a checkout block. Assigned pages keep their content. You can rename them and edit their permalinks in Pages.', 'botsubscription' ); ?></p>
-		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+		<form method="post" data-bs-account-pages action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::PAGES_ACTION ); ?>">
 			<?php wp_nonce_field( self::PAGES_ACTION ); ?>
 			<input type="hidden" name="page_snapshot" value="<?php echo esc_attr( hash( 'sha256', (string) wp_json_encode( $ids ) ) ); ?>">
@@ -432,6 +432,11 @@ final class AdminPage {
 		$this->redirect( 'account_pages_saved', 'pages' );
 	}
 
+	/** @param array<string,mixed> $settings Current settings. */
+	private static function checkout_snapshot( array $settings ): string {
+		return hash( 'sha256', (string) wp_json_encode( array( (int) $settings['checkout_page_id'], (bool) $settings['hide_coupon_field'] ) ) );
+	}
+
 	public function save(): void {
 		$this->authorize();
 		$section = isset( $_POST['settings_section'] ) ? sanitize_key( wp_unslash( $_POST['settings_section'] ) ) : '';
@@ -448,6 +453,9 @@ final class AdminPage {
 
 		$next = array();
 		if ( '' === $section || 'checkout' === $section ) {
+			if ( isset( $_POST['checkout_snapshot'] ) && self::checkout_snapshot( $current ) !== sanitize_text_field( wp_unslash( $_POST['checkout_snapshot'] ) ) ) {
+				$this->redirect( 'checkout_settings_changed', 'checkout' );
+			}
 			$page_id = isset( $_POST['checkout_page_id'] ) ? absint( $_POST['checkout_page_id'] ) : (int) $current['checkout_page_id'];
 			if ( $page_id > 0 && ( PortalPages::posts_page_id() === $page_id || in_array( $page_id, $current['account_page_ids'], true ) || 'page' !== get_post_type( $page_id ) || 'trash' === get_post_status( $page_id ) ) ) {
 				$this->redirect( 'invalid_page', 'checkout' );
@@ -648,6 +656,7 @@ final class AdminPage {
 			'schedules_restore_failed'                 => array( 'error', __( 'One or more local schedules could not be restored. Ask your host to check WordPress cron and retry.', 'botsubscription' ) ),
 			'account_pages_saved'                      => array( 'success', __( 'Account pages saved. Share the published links from the checkout page settings.', 'botsubscription' ) ),
 			'account_pages_changed'                    => array( 'warning', __( 'Page assignments changed while this form was open. Review the current selections and try again.', 'botsubscription' ) ),
+			'checkout_settings_changed'                => array( 'warning', __( 'Checkout settings changed while this form was open. Review the current page and coupon settings before saving again.', 'botsubscription' ) ),
 			'invalid_account_pages'                    => array( 'error', __( 'Choose a different editable page for each account section.', 'botsubscription' ) ),
 			'account_pages_failed'                     => array( 'error', __( 'Some pages could not be published or assigned. Assign any pages already published before trying again.', 'botsubscription' ) ),
 			'checkout_page_created'                    => array( 'success', __( 'A draft checkout page was created and selected. Review it before publishing.', 'botsubscription' ) ),

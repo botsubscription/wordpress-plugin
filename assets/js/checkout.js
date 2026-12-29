@@ -1180,13 +1180,13 @@
 		if (form.loadSavedMethods) { form.loadSavedMethods(); }
 	};
 
-	Checkout.prototype.readControl = function (button) {
+	Checkout.prototype.readControl = function (button, blocked) {
 		var busy = false;
 		var deadline = 0;
 		var timer = null;
 		var generation = this.viewGeneration;
 		var update = function () {
-			button.disabled = busy || Date.now() < deadline;
+			button.disabled = busy || Date.now() < deadline || !!(blocked && blocked());
 			setBusy(button, busy);
 			if (timer !== null) { window.clearTimeout(timer); this.readControlTimers.delete(timer); timer = null; }
 			if (Date.now() < deadline && generation === this.viewGeneration) {
@@ -1208,6 +1208,7 @@
 					deadline = Date.now() + Math.min(3600, Math.max(1, error.retryAfter)) * 1000;
 				}
 			},
+			update: update,
 			end: function () { busy = false; update(); }
 		};
 	};
@@ -1672,7 +1673,7 @@
 			fields.forEach(function (field) {
 				var value = field === 'email' ? inputs[field].value : inputs[field].value.trim();
 				if (field === 'state_code' && inputs.country.value !== 'US') {
-					value = inputs.country.value === data.profile.country ? data.profile.state_code : '';
+					value = (inputs.country.value || null) === data.profile.country ? data.profile.state_code : '';
 				}
 				value = value === '' ? null : value;
 				if (value !== data.profile[field]) { changes[field] = value; }
@@ -1900,6 +1901,7 @@
 					methodStatus.textContent = '';
 				} catch (error) {
 					if (generation !== this.viewGeneration || frozenBody || !document.documentElement.contains(form)) { return; }
+					if (this.state !== machine.STATES.SUBMITTING && this.handlePaymentAccessError(error)) { return; }
 					methods = [];
 					methodsControl.defer(error);
 					if (!initial) { ready = false; retry.hidden = false; }
@@ -2100,12 +2102,14 @@
 		var revision = 0;
 		var generation = this.viewGeneration;
 		var coupon = form.querySelector('input[name="coupon_code"]');
-		var control = this.readControl(button);
+		var control = this.readControl(button, function () { return form.pendingPayment; });
 		var invalidate = function () {
 			revision++;
 			result.replaceChildren();
 			toggle.textContent = (coupon.value || '').trim() ? config.messages.codeEntered : config.messages.addCode;
 		};
+		form.invalidateCoupon = invalidate;
+		form.updateCouponButton = control.update;
 		coupon.addEventListener('input', invalidate);
 		coupon.addEventListener('keydown', function (event) {
 			if (event.key === 'Enter' && !event.isComposing) {
@@ -2117,7 +2121,7 @@
 			if (event.target.name === 'plan_id') { invalidate(); }
 		});
 		button.addEventListener('click', async function () {
-			if (button.disabled || this.state === machine.STATES.SUBMITTING) { return; }
+			if (button.disabled || form.pendingPayment || this.state === machine.STATES.SUBMITTING) { return; }
 			var selected = form.querySelector('input[name="plan_id"]:checked');
 			var code = (coupon.value || '').trim();
 			if (!selected || !code) { result.replaceChildren(text('p', config.messages.enterCoupon)); return; }
@@ -2126,10 +2130,10 @@
 			var version = ++revision;
 			var current = function () {
 				var plan = form.querySelector('input[name="plan_id"]:checked');
-				return generation === this.viewGeneration && version === revision && document.documentElement.contains(form)
+				return !form.pendingPayment && this.state !== machine.STATES.SUBMITTING
+					&& generation === this.viewGeneration && version === revision && document.documentElement.contains(form)
 					&& plan && plan.value === planId && (coupon.value || '').trim() === code;
 			}.bind(this);
-			button.disabled = true;
 			result.replaceChildren(text('p', config.messages.loading));
 			try {
 				var payload = await this.request('/coupon-preview', { method: 'POST', body: JSON.stringify({ plan_id: planId, coupon_code: code }) });
@@ -2144,7 +2148,7 @@
 			} catch (error) {
 				control.defer(error);
 				if (current()) {
-					if (!form.pendingPayment && this.state !== machine.STATES.SUBMITTING && this.handlePaymentAccessError(error)) { return; }
+					if (this.handlePaymentAccessError(error)) { return; }
 					var rejected = error.status === 404 || error.status === 422;
 					result.replaceChildren(text('p', rejected ? config.messages.couponRejected : config.messages.couponUnavailable));
 				}
@@ -2250,11 +2254,7 @@
 				refresh.hidden = true;
 			} catch (error) {
 				if (generation !== this.viewGeneration || form.isConnected === false || form.pendingPayment) { return; }
-				if (machine.isAuthenticationRequired(error.code)) {
-					this.bootstrapData.authentication.authenticated = false;
-					this.renderLogin(error.message || config.messages.loginRequired);
-					return;
-				}
+				if (this.state !== machine.STATES.SUBMITTING && this.handlePaymentAccessError(error)) { return; }
 				control.defer(error);
 				status.textContent = config.messages.methodsUnavailable;
 				refresh.hidden = false;
@@ -2354,6 +2354,7 @@
 				methodReturn = null;
 			} catch (error) {
 				if (generation !== this.viewGeneration || panel.isConnected === false) { return; }
+				if (operation === 'list' && this.handlePaymentAccessError(error)) { return; }
 				if (machine.isAuthenticationRequired(error.code)) {
 					this.bootstrapData.authentication.authenticated = false;
 					this.renderLogin(error.message || config.messages.loginRequired);
@@ -2584,7 +2585,11 @@
 					if (result && result.data && result.data.waiting === true) { continue; }
 					return result;
 				} catch (failure) {
-					if (machine.isAuthenticationRequired(failure.code) || machine.isAccountUnavailable(failure.code)) { throw failure; }
+					if (machine.isAuthenticationRequired(failure.code)) {
+						failure.message = config.messages.paymentLoginLost;
+						throw failure;
+					}
+					if (machine.isAccountUnavailable(failure.code)) { throw failure; }
 					if (failure.status >= 400 && failure.status < 500 && failure.status !== 429 && failure.status !== 408) { break; }
 					retry = failure.retryAfter || 0;
 				}
@@ -2641,6 +2646,7 @@
 		var generation = this.viewGeneration;
 		if (!form.pendingPayment) {
 			form.pendingPayment = body;
+			if (form.invalidateCoupon) { form.invalidateCoupon(); }
 			form.lockedInputs = Array.from(form.elements || []).filter(function (input) { return !input.disabled; });
 			form.lockedInputs.forEach(function (input) { input.disabled = true; });
 			form.originalLabel = submit.textContent;
@@ -2697,8 +2703,8 @@
 				var subscribed = error.code === 'botsubscription_checkout_duplicate_active_subscription' || error.code === 'botsubscription_checkout_duplicate_active_membership';
 				var inProgress = error.code === 'botsubscription_checkout_purchase_in_progress';
 				var renewing = error.code === 'botsubscription_checkout_renewal_in_progress';
-				var rejectedPlan = freshPlan && !body.payment_method_id && !body.replace_attempt_id && error.hostedPlanRejected === true
-					&& (error.status === 400 || error.status === 422) && !error.interrupted && !error.attemptId;
+				var freshHostedPlan = freshPlan && !body.payment_method_id && !body.replace_attempt_id && !error.interrupted && !error.attemptId;
+				var rejectedPlan = freshHostedPlan && error.hostedPlanRejected === true && (error.status === 400 || error.status === 422);
 				if (rejectedPlan || rejectedConfiguration(error) || subscribed || inProgress || renewing) { storageRemove(IDEMPOTENCY_KEY); }
 				var action;
 				if (subscribed || inProgress || renewing) {
@@ -2717,10 +2723,12 @@
 				}
 				form.pendingPayment = null;
 				form.lockedInputs.forEach(function (input) { input.disabled = false; });
+				if (form.updateCouponButton) { form.updateCouponButton(); }
 				submit.textContent = form.originalLabel;
 				this.setState(machine.STATES.READY, '');
-				if (freshPlan && !body.payment_method_id && !body.replace_attempt_id && error.status === 422 &&
+				if (freshHostedPlan && error.status === 422 &&
 					error.optionsRejectedBeforeSubmission === true && error.code === 'botsubscription_checkout_currency_not_supported') {
+					if (storageGet(IDEMPOTENCY_KEY) === idempotency) { storageRemove(IDEMPOTENCY_KEY); }
 					await form.refreshRequirements(error);
 					return;
 				}

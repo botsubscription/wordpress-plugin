@@ -198,6 +198,15 @@
 	}
 
 	function start() {
+		document.querySelectorAll('[data-bs-account-pages]').forEach(function (form) {
+			var publishing = false;
+			form.addEventListener('submit', function (event) {
+				if (publishing) { event.preventDefault(); return; }
+				// Keep the submitter enabled so WordPress receives publish_missing.
+				publishing = !event.defaultPrevented && event.submitter && event.submitter.name === 'publish_missing';
+			});
+			window.addEventListener('pageshow', function () { publishing = false; });
+		});
 		document.querySelectorAll('[data-bs-website]').forEach(enableWebsite);
 		document.querySelectorAll('.botsubscription-checkout-admin [data-bs-copy]').forEach(enableCopy);
 	}

@@ -30,6 +30,18 @@ $failover        = static function ( $preempt, array $request, string $url ) use
 		throw new RuntimeException( 'Failover request violated API transport security boundary.' );
 	}
 	$attempt = count( $failover_urls );
+	if ( in_array( $failover_mode, array( 'both_delayed', 'one_delayed' ), true ) ) {
+		if ( 1 === $attempt || 'both_delayed' === $failover_mode ) {
+			return array(
+				'headers'  => array( 'retry-after' => 1 === $attempt ? '120' : '30' ),
+				'body'     => '{"code":503}',
+				'response' => array( 'code' => 503 ),
+			);
+		}
+		if ( 2 === $attempt ) {
+			return new WP_Error( 'http_request_failed', 'Temporary timeout' );
+		}
+	}
 	if ( 'first_timeout' === $failover_mode && 1 === $attempt ) {
 		return new WP_Error( 'http_request_failed', 'cURL error 28: Connection timed out after 4000 milliseconds' );
 	}
@@ -135,6 +147,22 @@ if ( array( 'https://api.botsubscription.com/v2/projects/41000000-0000-4000-8000
 	|| array( $payment_key, $payment_key ) !== $failover_keys
 	|| $failover_bodies[0] !== $failover_bodies[1] ) {
 	throw new RuntimeException( 'Idempotent mutation failover must reuse the exact Idempotency-Key and body across origins.' );
+}
+$failover_urls = array();
+$failover_mode = 'both_delayed';
+try {
+	$client->ping();
+	throw new RuntimeException( 'Two unavailable gateways did not return an error.' );
+} catch ( ApiException $exception ) {
+	if ( 2 !== count( $failover_urls ) || 30 !== $exception->retry_after_seconds() ) {
+		throw new RuntimeException( 'A delayed gateway was retried or its delay was lost.' );
+	}
+}
+$failover_urls = array();
+$failover_mode = 'one_delayed';
+$client->ping();
+if ( 3 !== count( $failover_urls ) || $failover_urls[0] === $failover_urls[1] || $failover_urls[1] !== $failover_urls[2] ) {
+	throw new RuntimeException( 'Only the alternate route can retry during a gateway cooldown.' );
 }
 remove_filter( 'pre_http_request', $failover, 10 );
 delete_transient( Client::PREFERRED_ORIGIN_TRANSIENT );

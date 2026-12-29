@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 <form class="bs-admin-card botsubscription-checkout-settings" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 	<input type="hidden" name="action" value="<?php echo esc_attr( self::SAVE_ACTION ); ?>">
 	<input type="hidden" name="settings_section" value="checkout">
+	<input type="hidden" name="checkout_snapshot" value="<?php echo esc_attr( self::checkout_snapshot( $settings ) ); ?>">
 	<?php wp_nonce_field( self::SAVE_ACTION . '_checkout' ); ?>
 	<h2 id="botsubscription-page"><?php esc_html_e( 'Checkout page', 'botsubscription' ); ?></h2>
 	<table class="form-table" role="presentation">

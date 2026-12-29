@@ -216,6 +216,11 @@ final class AttemptService {
 			if ( 'pending' !== $resource['status'] || Status::ACTION_REQUIRED !== $view['status'] ) {
 				return null;
 			}
+			// A concurrent poll can leave a stored redirect after this read withdrew it.
+			if ( 'redirect' === $view['action']['type'] && 'paddle' !== ( $resource['provider'] ?? null )
+				&& array_key_exists( 'payment_url', $resource ) && null === $resource['payment_url'] ) {
+				return null;
+			}
 			if ( $fresh && 'stripe' === ( $resource['provider'] ?? null ) && 'redirect' === $view['action']['type']
 				&& 'stripe' === ( $this->public_view( $prior )['action']['provider'] ?? null )
 				&& Status::ACTION_REQUIRED === $prior['status'] && 'redirect' === $prior['action_type']
@@ -749,7 +754,7 @@ final class AttemptService {
 			? null
 			: $this->protector->encrypt( $encoded_action );
 
-		// A pending read must not restore a link cleared by a concurrent authorization.
+		// Neither a pending read nor a cached creation may restore a link cleared by authorization.
 		$applied = $this->attempts->update(
 			(string) $record['attempt_id'],
 			array(
@@ -763,6 +768,7 @@ final class AttemptService {
 				'next_poll_at'    => Status::is_terminal( $new_status ) ? null : $this->next_poll_at( $poll_count ),
 				'updated_at'      => gmdate( 'Y-m-d H:i:s' ),
 			),
+			unresolved_only: null === $existing_upstream_id && ! Status::is_terminal( $new_status ),
 			expected: $pending_read ? $record : null
 		);
 		$this->clear_request_expiry( (string) $record['attempt_id'] );
@@ -855,6 +861,7 @@ final class AttemptService {
 			$this->conflict_attempt_id( $record, $error_code ),
 			hosted_plan_rejected: $initial_hosted_plan
 				&& in_array( $exception->http_status(), array( 400, 422 ), true )
+				&& ! in_array( $error_code, array( 'MALFORMED_RESPONSE', 'RESPONSE_TOO_LARGE', 'INVALID_RESPONSE_SHAPE' ), true )
 				&& ! in_array( $error_code, array( 'IDEMPOTENCY_CONFLICT', 'REPLAY_UNVERIFIABLE', 'PURCHASE_IN_PROGRESS' ), true )
 				&& Status::FAILED === $updated['status']
 				&& empty( $updated['upstream_id'] )

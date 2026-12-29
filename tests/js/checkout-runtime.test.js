@@ -364,6 +364,19 @@ test('billing unrelated edits preserve an authoritative state value for a non-US
 	assert.equal(saved.children.find(item => item.type === 'button').disabled, false);
 });
 
+test('a blank billing country preserves the stored state on unchanged and unrelated saves', async () => {
+	const profile = { ...billingProfile(), country: null, state_code: 'CA' };
+	const h = await billingHarness({ enabled: true, profile });
+	const before = h.requests.length;
+	await h.billingForm.submit({ preventDefault() {} });
+	assert.equal(h.requests.length, before);
+	h.billingForm.querySelector('input[name="city"]').value = 'New';
+	const pending = h.billingForm.submit({ preventDefault() {} });
+	assert.deepEqual(JSON.parse(h.requests.at(-1).options.body), { changes: { city: 'New' } });
+	h.requests.at(-1).resolve({ data: { enabled: true, profile: { ...profile, city: 'New' } } });
+	await pending;
+});
+
 test('switching back to the original country discards a temporary US state', async () => {
 	const profile = Object.assign(billingProfile(), { country: 'BG', state_code: null });
 	const h = await billingHarness({ enabled: true, profile });
@@ -1556,6 +1569,34 @@ test('a rejected code gives a correction path while outages remain retryable', a
 	assert.ok(!h.requests.some(r => r.path === '/attempts'));
 });
 
+test('coupon previews cannot update a submitted or uncertain checkout', async () => {
+	for (const success of [true, false]) {
+		const h = formHarness();
+		h.requests[0].resolve({ data: { email_required: false, settlement_currencies: null } });
+		await new Promise(setImmediate);
+		const panel = section(section(section(h.form, 'order'), 'order-foot'), 'coupon');
+		const preview = panel.querySelector('button');
+		panel.querySelector('input').value = 'TEST';
+		const checking = preview.click();
+		const request = h.requests.at(-1);
+		h.form.elements = [preview, h.form.querySelector('button[type="submit"]')];
+		h.form.reportValidity = () => true;
+		h.context.FormData = class { entries() { return [['plan_id', 'plan'], ['coupon_code', 'TEST']]; } };
+		const paying = h.checkout.submit({ preventDefault() {}, currentTarget: h.form });
+		const payment = h.requests.at(-1);
+		assert.equal(payment.path, '/attempts');
+		assert.equal(panel.children.at(-1).children.length, 0);
+		if (success) { request.resolve({ data: { eligible: true, final_amount: '10', currency: 'USD' } }); }
+		else { request.reject(Object.assign(new Error('Unavailable'), { status: 503 })); }
+		payment.reject(new Error('Unknown outcome'));
+		await Promise.all([checking, paying]);
+		assert.equal(panel.children.at(-1).children.length, 0);
+		assert.equal(preview.disabled, true);
+		await preview.click();
+		assert.equal(h.requests.at(-1), payment);
+	}
+});
+
 test('coupon preview is deliberate, ignores stale input, and never starts a payment', async () => {
 	const h = formHarness();
 	const coupon = h.form.querySelector('input[name="coupon_code"]');
@@ -1679,6 +1720,22 @@ test('saved method expiry is display-only and malformed expiry is omitted', () =
 	assert.equal(h.checkout.paymentMethodLabel({ label: 'Visa', exp_month: 3, exp_year: 2020 }), 'Visa · Expires 03/2020');
 	for (const pair of [[null, null], [13, 2030], [0, 2030], [1, '2030'], [1, 30], [1, 2030.5]]) {
 		assert.equal(h.checkout.paymentMethodLabel({ label: 'Visa', exp_month: pair[0], exp_year: pair[1] }), 'Visa');
+	}
+});
+
+test('saved method lists stop showing payment controls when access ends', async () => {
+	for (const code of ['authentication_required', 'account_unavailable']) {
+		for (const surface of ['plan', 'payment-methods', 'balance']) {
+			const h = surface === 'balance' ? await fundingHarness() :
+				formHarness([{ id, provider: 'paypal' }], false, surface === 'plan' ? '' : surface, true);
+			if (surface === 'balance') { h.fundingForm.children.find(item => item.attributes['data-funding-methods']).click(); }
+			const request = h.requests.at(-1);
+			assert.equal(request.path, '/payment-methods');
+			request.reject(Object.assign(new Error('Access ended'), { code: 'botsubscription_checkout_' + code }));
+			await new Promise(setImmediate);
+			assert.equal(h.checkout.state, machine.STATES.UNAUTHENTICATED, surface + ' ' + code);
+			assert.equal(h.checkout.bootstrapData.authentication.authenticated, false);
+		}
 	}
 });
 
@@ -2076,6 +2133,7 @@ test('a withdrawn settlement currency refreshes options before enabling another 
 	h.context.FormData = class { entries() { return [['plan_id', 'plan'], ['merchant_account_id', 'crypto'], ['pay_currency', currency.value]]; } };
 	const submit = h.checkout.submit({ preventDefault() {}, currentTarget: h.form });
 	assert.equal(JSON.parse(h.requests.at(-1).options.body).pay_currency, 'BTC');
+	const first = JSON.parse(h.requests.at(-1).options.body).idempotency_key;
 	h.requests.at(-1).reject(Object.assign(new Error('Currency unavailable'), {
 		status: 422, code: 'botsubscription_checkout_currency_not_supported', optionsRejectedBeforeSubmission: true
 	}));
@@ -2087,6 +2145,12 @@ test('a withdrawn settlement currency refreshes options before enabling another 
 	assert.equal(button.disabled, false);
 	assert.equal(currency.value, 'USDT');
 	assert.equal(h.requests.filter(request => request.path === '/attempts').length, 1);
+	assert.equal(h.storage.has('botsubscription_checkout_idempotency'), false);
+	const next = h.checkout.submit({ preventDefault() {}, currentTarget: h.form });
+	assert.notEqual(JSON.parse(h.requests.at(-1).options.body).idempotency_key, first);
+	h.requests.at(-1).reject(Object.assign(new Error('Refused'), { status: 422, hostedPlanRejected: true }));
+	await next;
+	assert.equal(h.storage.has('botsubscription_checkout_idempotency'), false);
 });
 
 test('selected requirements use gateway currencies and discard a stale account response', async () => {
@@ -2295,6 +2359,35 @@ test('gateway timeout recovers a top-up without a second payment submission', as
 	await pending;
 	assert.equal(h.requests.filter(request => request.path === '/balance/topup').length, 1);
 	assert.equal(h.checkout.state, machine.STATES.COMPLETED);
+});
+
+test('only login expiry during interrupted payment lookup warns before retrying', async () => {
+	for (const balance of [true, false]) {
+		for (const interrupted of [true, false]) {
+			const h = balance ? await fundingHarness() : harness();
+			h.window.BotSubscriptionCheckoutConfig.messages.paymentLoginLost = 'Check before paying again';
+			if (balance) { h.fundingInput('amount').value = '10'; }
+			else {
+				h.checkout.bootstrapData = signedInBootstrap().data;
+				h.checkout.state = machine.STATES.READY;
+				h.context.FormData = class { entries() { return [['plan_id', id]]; } };
+			}
+			h.checkout.bootstrapData.authentication.allowed_platforms = ['discord'];
+			const calls = [];
+			h.checkout.request = async path => {
+				calls.push(path);
+				if (interrupted && calls.length === 1) { throw Object.assign(new Error('Timeout'), { status: 504 }); }
+				throw Object.assign(new Error('Login expired'), { status: 401, code: 'botsubscription_checkout_authentication_required' });
+			};
+			const button = node('button');
+			const form = { elements: [button], reportValidity: () => true, querySelector: () => button };
+			if (balance) { await h.fundingForm.submit({ preventDefault() {} }); }
+			else { await h.checkout.submit({ preventDefault() {}, currentTarget: form }); }
+			assert.deepEqual(calls, [balance ? '/balance/topup' : '/attempts', ...(interrupted ? ['/attempts/lookup'] : [])]);
+			assert.equal(h.status.textContent, interrupted ? 'Check before paying again' : 'Login expired');
+			assert.equal(h.storage.size, 0);
+		}
+	}
 });
 
 test('a blocked account stops lookup and hides the previous payment controls', async () => {

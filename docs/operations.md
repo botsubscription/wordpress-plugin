@@ -74,7 +74,9 @@ checks do not restart that cooldown. Both respect upstream retry hints.
 Scheduled reconciliation reads only attempts and events of the connected
 project. Failed reads move behind older unchecked payments in the queue.
 If the service rate limits the project during a scheduled payment read,
-the batch stops. Queued notifications remain eligible for their own jobs.
+the batch skips further project reads and queued notifications. Unresolved
+payments in the batch can still recover using customer credentials.
+Queued notifications remain eligible for their own jobs.
 Manual checks use the customer's separate allowance.
 
 When a buyer requests a new PayPal top-up and WordPress confirms the
@@ -144,6 +146,14 @@ short-lived plugin transients during the next uninstall.
 If WordPress cannot drop a table, the plugin reports the failure and keeps
 the deletion preference for a retry. Ask your host to allow table deletion
 before retrying. Other sites on the network still follow their own settings.
+
+Before permanently deleting a multisite subsite, remove its webhook and
+disconnect its credentials. Deleting a site does not run plugin uninstall.
+Its attempts, events and customer-session tables can remain after the site
+and its scheduled jobs are gone. A later uninstall cannot find them. Agree
+with your host on which records must be kept and arrange cleanup of those
+three tables for that site.
+
 Scheduled retention runs only while the plugin is active. Records preserved by
 a default uninstall do not age out until the plugin is reinstalled and its
 cleanup runs; enable deletion before uninstall when continued preservation is

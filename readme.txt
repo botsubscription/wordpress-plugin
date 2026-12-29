@@ -205,6 +205,8 @@ Enable the explicit uninstall deletion setting before uninstalling to remove
 those records as well. Expired customer sessions cannot authenticate upstream
 and are cleaned daily while the plugin is active. On multisite, each site
 keeps or removes its own data according to its uninstall setting.
+Deleting a subsite does not run plugin uninstall. Check with your host
+before deletion because the site's three checkout tables can remain.
 
 == Screenshots ==
 

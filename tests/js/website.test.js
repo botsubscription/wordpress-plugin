@@ -7,6 +7,26 @@ const vm = require('node:vm');
 const test = require('node:test');
 const script = fs.readFileSync(path.join(__dirname, '../../assets/js/admin.js'), 'utf8');
 
+test('publishing missing pages ignores double clicks and works again after navigation', () => {
+	const handlers = {};
+	const form = { addEventListener(name, fn) { handlers[name] = fn; } };
+	vm.runInNewContext(script, {
+		window: form,
+		document: { readyState: 'complete', querySelectorAll: selector => selector === '[data-bs-account-pages]' ? [form] : [] }
+	});
+	const submitter = { name: 'publish_missing', disabled: false };
+	let prevented = 0;
+	const event = { submitter, preventDefault() { prevented++; } };
+	handlers.submit(event);
+	assert.equal(submitter.disabled, false);
+	assert.equal(prevented, 0);
+	handlers.submit(event);
+	assert.equal(prevented, 1);
+	handlers.pageshow();
+	handlers.submit(event);
+	assert.equal(prevented, 1);
+});
+
 function wizard(scoped = false) {
 	const requests = [];
 	const events = {};

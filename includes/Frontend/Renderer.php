@@ -300,11 +300,12 @@ final class Renderer {
 			return;
 		}
 
-		$portal = new PortalPages( $this->options );
-		$role   = array_search( get_queried_object_id(), $portal->assigned(), true );
-		$config = array(
+		$portal   = new PortalPages( $this->options );
+		$assigned = $portal->assigned();
+		$role     = array_search( get_queried_object_id(), $assigned, true );
+		$config   = array(
 			'pageRole'   => $role ? $role : 'checkout',
-			'pageUrls'   => $portal->permalinks(),
+			'pageUrls'   => $portal->permalinks( $assigned ),
 			'pages'      => self::portal_pages(),
 			'permalink'  => is_singular() ? esc_url_raw( (string) get_permalink() ) : '',
 			'restUrl'    => esc_url_raw( rest_url( PluginConfiguration::REST_NAMESPACE ) ),
@@ -381,12 +382,13 @@ final class Renderer {
 				/* translators: %s: Destination page title. */
 				'backTo'               => __( 'Back to %s', 'botsubscription' ),
 				'checkingPayment'      => __( 'This is taking longer than usual. We’re checking your original payment. Keep this page open.', 'botsubscription' ),
-				'paymentUncertain'     => __( 'We couldn’t confirm whether your payment started. Press Try again to check. This checks the same payment instead of starting a new one.', 'botsubscription' ),
+				'paymentUncertain'     => __( 'We couldn’t confirm whether your payment started. Trying again resubmits the same request and may start the payment if it hasn’t started yet.', 'botsubscription' ),
+				'paymentLoginLost'     => __( 'We couldn’t confirm whether your payment started. Sign in and check your memberships or balance before paying again.', 'botsubscription' ),
 				'retryPayment'         => __( 'Try again', 'botsubscription' ),
 				'billingDetails'       => __( 'Billing details', 'botsubscription' ),
 				'billingName'          => __( 'Billing name', 'botsubscription' ),
 				'billingEmail'         => __( 'Billing email', 'botsubscription' ),
-				'billingInvalid'       => __( 'The billing details were not saved. Correct the highlighted or reported fields and submit again.', 'botsubscription' ),
+				'billingInvalid'       => __( 'Billing details were not saved. Check your email and two-letter country code, such as GB for the United Kingdom. For US addresses, check the two-letter state code.', 'botsubscription' ),
 				'billingAddress'       => __( 'Street address', 'botsubscription' ),
 				'billingCity'          => __( 'City', 'botsubscription' ),
 				'billingRegion'        => __( 'Region', 'botsubscription' ),
@@ -421,7 +423,7 @@ final class Renderer {
 				'fundingBillingNotice' => __( 'This payment provider may use the billing details saved in your account.', 'botsubscription' ),
 				'fundingInvalidAmount' => __( 'Enter an amount above 0 and up to 10,000, such as 25.50, without a currency symbol.', 'botsubscription' ),
 				'secureRandomError'    => __( 'This browser can’t start a secure payment. Please update your browser or try another one.', 'botsubscription' ),
-				'fundingUncertain'     => __( 'We couldn’t confirm whether your top-up started. When the button becomes available, press it again to check the same payment. The amount and payment option stay the same.', 'botsubscription' ),
+				'fundingUncertain'     => __( 'We couldn’t confirm whether your top-up started. Trying again resubmits the same amount and payment option and may start the top-up if it hasn’t started yet.', 'botsubscription' ),
 				'fundingMethodLost'    => __( 'This saved method is no longer available. We couldn’t confirm the earlier payment. Check Balance or contact the site owner before paying again.', 'botsubscription' ),
 				'balanceCompleted'     => __( 'Funds added. Open your balance to see the updated amount.', 'botsubscription' ),
 				'previousPage'         => __( 'Previous page', 'botsubscription' ),
@@ -534,7 +536,7 @@ final class Renderer {
 				'couponRejected'       => __( 'We couldn’t apply this code. Check the spelling or clear the field to continue without it.', 'botsubscription' ),
 				'couponEstimate'       => __( 'Estimated total:', 'botsubscription' ),
 				'couponRevalidated'    => __( 'The coupon is checked again when you continue to payment.', 'botsubscription' ),
-				'couponUnavailable'    => __( 'We couldn’t check this code right now. Try again. No payment has been started.', 'botsubscription' ),
+				'couponUnavailable'    => __( 'We couldn’t check this code right now. Try again.', 'botsubscription' ),
 				'accountUnavailable'   => __( 'We could not load your account details. Please try again.', 'botsubscription' ),
 				'submit'               => __( 'Continue to payment', 'botsubscription' ),
 				'submitting'           => __( 'Starting checkout…', 'botsubscription' ),

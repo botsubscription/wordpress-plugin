@@ -101,6 +101,14 @@ final class ApiTraceRecorder {
 	 */
 	private function protect_bodies( array $entry ): array {
 		$path = wp_parse_url( (string) ( $entry['request']['url'] ?? '' ), PHP_URL_PATH );
+		// Login exchanges use the buyer's browser header instead of the plugin's.
+		if ( is_string( $path ) && str_ends_with( $path, '/oauth/exchange' ) ) {
+			foreach ( array_keys( (array) ( $entry['request']['headers'] ?? array() ) ) as $name ) {
+				if ( 0 === strcasecmp( (string) $name, 'User-Agent' ) ) {
+					unset( $entry['request']['headers'][ $name ] );
+				}
+			}
+		}
 		if ( ! is_string( $path ) || preg_match( '~/(?:oauth|payment-requests|reports|webhooks)(?:/|$)~', $path ) ) {
 			$projection                = TraceDetails::project( $entry );
 			$entry['request']['body']  = $projection['request']['body'] ?? null;

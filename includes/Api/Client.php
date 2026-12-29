@@ -414,10 +414,14 @@ final class Client {
 		$diagnostic_body = null === $diagnostic_body_override ? $body : $diagnostic_body_override;
 		$overall_started = microtime( true );
 		$last_exception  = null;
+		$delayed_origins = array();
 
 		try {
 			for ( $attempt = 0; $attempt < $max_attempts; ++$attempt ) {
-				$origin_index            = ( $start_index + $attempt ) % $origin_count;
+				$origin_index = ( $start_index + $attempt ) % $origin_count;
+				if ( isset( $delayed_origins[ $origin_index ] ) ) {
+					continue;
+				}
 				$url                     = ApiConfiguration::url_for_origin( $origins[ $origin_index ], $path );
 				$request_id              = wp_generate_uuid4();
 				$headers                 = $base_headers;
@@ -530,7 +534,11 @@ final class Client {
 						$upstream_request_id,
 						$this->retry_after( $response, $retry_payload )
 					);
-					if ( $this->should_continue_failover( $attempt, $max_attempts, $origin_count, $overall_started, $retry_budget ) ) {
+					// A gateway cooldown applies to this route. Other origins can still serve the request.
+					if ( $last_exception->retry_after_seconds() > 0 ) {
+						$delayed_origins[ $origin_index ] = true;
+					}
+					if ( count( $delayed_origins ) < $origin_count && $this->should_continue_failover( $attempt, $max_attempts, $origin_count, $overall_started, $retry_budget ) ) {
 						continue;
 					}
 					if ( $origin_count > 1 ) {

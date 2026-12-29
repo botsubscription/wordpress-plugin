@@ -15,6 +15,8 @@ $cases     = array(
 	'completed'   => 'create read',
 	'captured'    => 'create read cancel read',
 	'authorized'  => 'create read',
+	'withdrawn'   => 'create read',
+	'concurrent'  => 'create read',
 	'refused'     => 'create read cancel read',
 	'timeout'     => 'create read cancel',
 	'wrong_id'    => 'create read cancel',
@@ -71,7 +73,23 @@ foreach ( $cases as $scenario => $sequence ) {
 		if ( 'GET' === $args['method'] ) {
 			$assert( $path === $base . '/' . $payment_id, 'only the prior order is checked' );
 			$operations[] = 'read';
-			$status       = in_array( $scenario, array( 'authorized', 'unknown' ), true ) ? $scenario : 'pending';
+			if ( in_array( $scenario, array( 'withdrawn', 'concurrent' ), true ) ) {
+				global $wpdb;
+				$changes = 'withdrawn' === $scenario ? array( 'poll_count' => 999 ) : array( 'status' => 'completed' );
+				$wpdb->update( Schema::attempts_table(), $changes, array( 'attempt_id' => $prior_id ) );
+				return $response(
+					200,
+					array(
+						'data' => array(
+							'payment_request_id' => $payment_id,
+							'provider'           => 'stripe',
+							'status'             => 'pending',
+							'payment_url'        => null,
+						),
+					)
+				);
+			}
+			$status = in_array( $scenario, array( 'authorized', 'unknown' ), true ) ? $scenario : 'pending';
 			if ( 'completed' === $scenario || ( 'captured' === $scenario && in_array( 'cancel', $operations, true ) ) ) {
 				$status = 'completed';
 			}
@@ -111,7 +129,7 @@ foreach ( $cases as $scenario => $sequence ) {
 	$attempt = rest_do_request( $order );
 	$assert( implode( ' ', $operations ) === $sequence, 'bounded purchase recovery for ' . $scenario . ': ' . implode( ' ', $operations ) );
 	$view = $attempt->get_data()['data'] ?? array();
-	if ( in_array( $scenario, array( 'completed', 'captured' ), true ) ) {
+	if ( in_array( $scenario, array( 'completed', 'captured', 'concurrent' ), true ) ) {
 		$assert( 'completed' === $view['status'] && $view['attempt_id'] === $prior_id, 'a completed order takes precedence over another purchase' );
 	} elseif ( in_array( $scenario, array( 'cancelled', 'no_conflict' ), true ) ) {
 		$assert( 201 === $attempt->get_status() && $view['attempt_id'] !== $prior_id && 'paypal' === $view['action']['provider'], 'the new checkout uses the selected provider' );

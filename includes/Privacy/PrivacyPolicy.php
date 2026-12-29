@@ -39,6 +39,15 @@ final class PrivacyPolicy {
 			'botsubscription'
 		) . '</p>';
 
+		$content .= '<p>' . esc_html__(
+			'When customers view or edit billing details, this site retrieves their billing profile from BotSubscription and sends any changes, including names, addresses and tax numbers, to BotSubscription.',
+			'botsubscription'
+		) . '</p>';
+		$content .= '<p>' . esc_html__(
+			'If a payment uses a hosted QR image, the browser requests it directly from the image host. The host receives the visitor’s IP address and the requested URL, which may contain a cryptocurrency payment address.',
+			'botsubscription'
+		) . '</p>';
+
 		wp_add_privacy_policy_content(
 			esc_html__( 'BotSubscription', 'botsubscription' ),
 			wp_kses_post( $content )

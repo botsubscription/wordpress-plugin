@@ -229,19 +229,22 @@ final class WebsiteController {
 	 * @return array<string,mixed>
 	 */
 	private function view( array $status, string $host, string $project ): array {
-		$view = array(
+		$view   = array(
 			'login'   => $status['login'],
 			'payment' => $status['payment'],
 		);
+		$record = get_option( WebsiteProof::OPTION );
 		if ( $status['login'] && $status['payment'] ) {
+			if ( is_array( $record ) && ( $record['project'] ?? null ) === $project && ( $record['hostname'] ?? null ) !== $host ) {
+				return $this->failure( __( 'A local website proof for an earlier domain is blocking checkout. Disconnect any saved credentials, choose Remove local website proof, then reconnect on this domain.', 'botsubscription' ) );
+			}
 			delete_transient( WebsiteProof::CACHE );
 			delete_transient( 'botsubscription_checkout_login_rejection' );
 			$view['message'] = __( 'Your website is ready for customer login and payment returns.', 'botsubscription' );
 			return $view;
 		}
 
-		$record = get_option( WebsiteProof::OPTION );
-		$ours   = WebsiteProof::matches( $project, $host );
+		$ours = WebsiteProof::matches( $project, $host );
 		if ( $record && ! $ours ) {
 			return $this->failure( __( 'WordPress is already serving a proof for another site or project. Check your connection before proceeding.', 'botsubscription' ) );
 		}

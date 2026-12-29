@@ -117,6 +117,11 @@ The default uninstall policy preserves operational records until the plugin is
 reinstalled; sites that do not need recovery should enable deletion before
 uninstalling.
 
+Permanently deleting a multisite subsite can leave its checkout attempts,
+webhook events and encrypted customer sessions in three database tables.
+Scheduled cleanup stops and a later plugin uninstall cannot find that site.
+Review retention requirements with your host before deleting a subsite.
+
 Website verification sends the site's HTTPS hostname to BotSubscription.
 The owner may receive a confirmation request through a bot or email.
 WordPress stores the hostname, API origin, project and proposal IDs, proof
@@ -135,8 +140,8 @@ redacted request/response projections. The plugin discards non-JSON response
 text and limits login, payment, webhook and reporting bodies to selected
 fields. Those fields include the upstream error message, shortened to 300
 characters after email addresses and credential-like values are replaced.
-Membership checks are excluded. Authorization values, API and webhook
-secrets, idempotency keys, emails, customer identifiers, coupon values,
+Membership checks and buyer browser user agents are excluded. Authorization
+values, API and webhook secrets, idempotency keys, emails, customer identifiers, coupon values,
 provider payment actions, cookies, signatures, arbitrary metadata, and webhook
 bodies are removed. The ring is overwritten as requests occur and is cleared
 when credentials are removed. The default uninstall policy preserves it; the

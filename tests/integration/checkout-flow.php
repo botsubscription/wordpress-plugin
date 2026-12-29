@@ -690,6 +690,7 @@ $diagnostic_json = wp_json_encode( get_option( PluginConfiguration::API_DIAGNOST
 $assert( is_string( $diagnostic_json ) && ! str_contains( $diagnostic_json, $exchange_key ), 'diagnostics redact the one-time exchange key' );
 $assert( ! str_contains( $diagnostic_json, $customer_token ), 'diagnostics redact the customer token' );
 $assert( ! str_contains( $diagnostic_json, $customer_user_id ), 'diagnostics redact the upstream customer identifier' );
+$assert( ! str_contains( $diagnostic_json, $user_agent ), 'login diagnostics omit the buyer browser header' );
 
 $bootstrap_request  = new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/bootstrap' );
 $bootstrap_response = rest_do_request( $bootstrap_request );

@@ -203,6 +203,7 @@ wp_cli eval-file "${test_path}/admin-flow.php" verify_auto_webhook_failure
 wp_cli eval-file "${test_path}/admin-flow.php" reset
 wp_cli --quiet eval-file "${test_path}/admin-flow.php" save_connection
 wp_cli eval-file "${test_path}/admin-flow.php" verify_saved
+wp_cli eval-file "${test_path}/admin-flow.php" verify_invalid_origin
 check_browser_response 200 -H "Origin: ${site_origin}" -H 'Sec-Fetch-Site: same-origin' "${checkout_rest}/auth/context"
 jq -e '.data.csrf_token | length > 0' "${tmp_dir}/read.json" >/dev/null
 check_browser_response 200 "${checkout_rest}/auth/context"

@@ -231,6 +231,9 @@ $filter = static function (
 	}
 
 	if ( 'GET' === $method && str_ends_with( $path, '/payment-requests/' . $payment_id ) ) {
+		if ( 'project_limited' === $mode ) {
+			return $response( 429, array( 'code' => 429 ), array( 'retry-after' => '120' ) );
+		}
 		if ( 'customer_limited' === $mode ) {
 			return $response(
 				200,
@@ -286,17 +289,40 @@ $filter = static function (
 				)
 			);
 		}
-		if ( 'late_error' === $mode ) {
+		if ( str_starts_with( $mode, 'invalid_body_' ) ) {
+			$broken         = $response( (int) substr( $mode, -3 ), array() );
+			$broken['body'] = match ( explode( '_', $mode )[2] ) {
+				'large'  => str_repeat( 'x', PluginConfiguration::MAX_RESPONSE_BYTES + 1 ),
+				'scalar' => 'false',
+				default  => '{',
+			};
+			return $broken;
+		}
+		if ( in_array( $mode, array( 'late_error', 'late_redirect', 'late_completion' ), true ) ) {
 			global $wpdb;
+			$upstream = wp_generate_uuid4();
 			$wpdb->update(
 				Schema::attempts_table(),
 				array(
-					'upstream_id'     => wp_generate_uuid4(),
+					'upstream_id'     => $upstream,
 					'status'          => 'pending',
 					'request_payload' => null,
 				),
 				array( 'idempotency_key' => $key )
 			);
+			if ( 'late_error' !== $mode ) {
+				return $response(
+					201,
+					array(
+						'data' => array(
+							'payment_request_id' => $upstream,
+							'status'             => 'late_completion' === $mode ? 'completed' : 'pending',
+							'provider'           => 'stripe',
+							'payment_url'        => 'https://checkout.stripe.com/c/pay/synthetic-order',
+						),
+					)
+				);
+			}
 			return $response( 422, array( 'error' => array( 'error_code' => 'BAD_REQUEST' ) ) );
 		}
 
@@ -347,6 +373,18 @@ $filter = static function (
 			return new WP_Error( 'http_request_failed', 'Synthetic timeout' );
 		}
 
+		if ( 'project_limited' === $mode ) {
+			$assert( $first_key === $key && $first_body === $body, 'customer recovery preserves the original creation' );
+			return $response(
+				201,
+				array(
+					'data' => array(
+						'payment_request_id' => wp_generate_uuid4(),
+						'status'             => 'pending',
+					),
+				)
+			);
+		}
 		if ( 'uncertain' === $mode ) {
 			$assert( $first_key === $key, 'uncertain retry reuses idempotency key' );
 			$assert( $first_body === $body, 'uncertain retry reuses identical request body' );
@@ -557,6 +595,33 @@ $wpdb->update( Schema::attempts_table(), array( 'updated_at' => '2020-01-01 00:0
 do_action( PluginConfiguration::RECONCILIATION_HOOK );
 $assert( $scheduled->find( $uncertain_row['attempt_id'] )['next_poll_at'] > gmdate( 'Y-m-d H:i:s', time() + 100 ), 'the limited customer receives a retry delay' );
 $assert( 'completed' === $scheduled->find( $other['attempt_id'] )['status'], 'a customer rate limit does not stop project reconciliation' );
+$mode                  = 'project_limited';
+$other['updated_at']   = '2020-01-01 00:00:00';
+$other['status']       = 'pending';
+$other['next_poll_at'] = null;
+$wpdb->update( Schema::attempts_table(), $other, array( 'attempt_id' => $other['attempt_id'] ) );
+$skipped                    = $other;
+$skipped['attempt_id']      = wp_generate_uuid4();
+$skipped['idempotency_key'] = wp_generate_uuid4();
+$skipped['upstream_id']     = wp_generate_uuid4();
+$skipped['updated_at']      = '2020-01-02 00:00:00';
+$scheduled->create( $skipped );
+$wpdb->update(
+	Schema::attempts_table(),
+	array(
+		'next_poll_at' => null,
+		'updated_at'   => '2020-01-03 00:00:00',
+	),
+	array( 'attempt_id' => $uncertain_row['attempt_id'] )
+);
+$before = $create_calls;
+$assert( \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS === $before, 'uncertain creation performs bounded failover' );
+do_action( PluginConfiguration::RECONCILIATION_HOOK );
+$assert( $scheduled->find( $other['attempt_id'] )['next_poll_at'] > gmdate( 'Y-m-d H:i:s', time() + 100 ), 'the limited project read is deferred' );
+$assert( $skipped['updated_at'] === $scheduled->find( $skipped['attempt_id'] )['updated_at'], 'the next project read is skipped' );
+$assert( $before + 1 === $create_calls && ! empty( $scheduled->find( $uncertain_row['attempt_id'] )['upstream_id'] ), 'a limited project does not block customer recovery' );
+$wpdb->delete( Schema::attempts_table(), array( 'attempt_id' => $skipped['attempt_id'] ) );
+$wpdb->update( Schema::attempts_table(), $uncertain_row, array( 'attempt_id' => $uncertain_row['attempt_id'] ) );
 $wpdb->delete( Schema::attempts_table(), array( 'attempt_id' => $other['attempt_id'] ) );
 $wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => null ), array( 'attempt_id' => $uncertain_row['attempt_id'] ) );
 $mode         = 'denied_replay';
@@ -584,7 +649,7 @@ $assert(
 	false === wp_next_scheduled( PluginConfiguration::EXPIRE_REQUEST_HOOK, array( $uncertain_data['attempt_id'] ) ),
 	'recovery clears the request projection expiry schedule'
 );
-$assert( \BotSubscription\Checkout\Api\Client::MAX_SAFE_ATTEMPTS + 1 === $create_calls, 'uncertain creation performs bounded failover and one recovery replay' );
+$assert( $before + 2 === $create_calls, 'each eligible recovery performs one replay' );
 
 $mode             = 'hard_failure';
 $hard_idempotency = '81000000-0000-4000-8000-000000000002';
@@ -784,6 +849,25 @@ $assert( 'action_required' === $resolved['status'] && 'redirect' === $resolved['
 $mode = 'late_error';
 $late = rest_do_request( $invalid_upstream_request( wp_generate_uuid4() ) );
 $assert( 201 === $late->get_status() && 'pending' === $late->get_data()['data']['status'], 'a late refusal cannot override a recovered payment' );
+$late_responses = array(
+	'late_redirect'   => 'pending',
+	'late_completion' => 'completed',
+);
+foreach ( $late_responses as $mode => $expected ) {
+	$late = rest_do_request( $invalid_upstream_request( wp_generate_uuid4() ) )->get_data()['data'];
+	$assert( $expected === $late['status'] && 'none' === $late['action']['type'], 'a delayed creation preserves authorization and accepts completion' );
+}
+foreach ( array( 400, 422 ) as $status ) {
+	foreach ( array( 'json', 'large', 'scalar' ) as $shape ) {
+		delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'attempt|' . $session_hash ), 0, 40 ) );
+		$mode    = 'invalid_body_' . $shape . '_' . $status;
+		$request = $invalid_upstream_request( wp_generate_uuid4() );
+		$before  = $create_calls;
+		$invalid = rest_do_request( $request );
+		$assert( $status === $invalid->get_status() && ! isset( $invalid->get_data()['data']['hosted_plan_rejected'] ), 'unreadable validation responses do not release the key' );
+		$assert( 'failed' === rest_do_request( $request )->get_data()['data']['status'] && $before + 1 === $create_calls, 'unreadable refusals do not trigger creation retries' );
+	}
+}
 
 remove_filter( 'pre_http_request', $filter, 10 );
 

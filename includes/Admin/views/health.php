@@ -9,8 +9,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 $botsubscription_checkout_can_check = $has_api_key && $this->is_uuid( (string) $settings['project_id'] );
-$botsubscription_checkout_can_login = $botsubscription_checkout_can_check && ! $login_status['blocked'] ? \BotSubscription\Checkout\Auth\OriginReadiness::local_status( $this->options ) : false;
-$botsubscription_checkout_updates   = $webhook_registered
+try {
+	$botsubscription_checkout_can_login = $botsubscription_checkout_can_check && ! $login_status['blocked'] ? \BotSubscription\Checkout\Auth\OriginReadiness::local_status( $this->options ) : false;
+} catch ( \RuntimeException ) {
+	$botsubscription_checkout_can_login = false;
+}
+$botsubscription_checkout_updates = $webhook_registered
 	? __( 'BotSubscription notifies this site when a payment changes.', 'botsubscription' )
 	: __( 'This site checks payment status on a schedule.', 'botsubscription' );
 ?>
