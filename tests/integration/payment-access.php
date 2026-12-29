@@ -38,7 +38,7 @@ $access_case     = '';
 $access_checks   = 0;
 $access_payments = 0;
 $access_rolled   = 'synthetic.access.signature';
-$access_filter   = static function ( $preempt, $args, $url ) use ( &$access_case, &$access_checks, &$access_payments, $access_rolled, $customer_token, $customer_user_id, $payment_request_id, $api_key, $http_response, $assert ) {
+$access_filter   = static function ( $preempt, $args, $url ) use ( &$access_case, &$access_checks, &$access_payments, $access_rolled, $customer_token, $customer_user_id, $payment_request_id, $api_key, $http_response, $assert, $access_attempts, $access_original, $attempt_id ) {
 	$path = wp_parse_url( $url, PHP_URL_PATH );
 	$auth = $args['headers']['Authorization'] ?? '';
 	if ( str_ends_with( $path, '/oauth/session' ) ) {
@@ -86,6 +86,35 @@ $access_filter   = static function ( $preempt, $args, $url ) use ( &$access_case
 	}
 	$assert( 'Bearer ' . $access_rolled === $auth, 'the payment read uses the newly rolled customer token' );
 	++$access_payments;
+	if ( in_array( $access_case, array( 'late_pending', 'late_authorized', 'late_failure' ), true ) ) {
+		$winner = array( 'poll_count' => (int) $access_original['poll_count'] + 1 );
+		if ( 'late_failure' === $access_case ) {
+			$winner['status'] = 'completed';
+		} elseif ( 'late_pending' === $access_case ) {
+			$winner['status']         = 'pending';
+			$winner['action_type']    = 'none';
+			$winner['action_payload'] = null;
+		}
+		$access_attempts->update( $attempt_id, $winner );
+	}
+	if ( 'late_failure' === $access_case ) {
+		return new WP_Error( 'http_request_failed', 'Synthetic timeout' );
+	}
+	if ( in_array( $access_case, array( 'late_pending', 'late_authorized', 'missing_status', 'unknown_status', 'invalid_status' ), true ) ) {
+		$payment = array(
+			'payment_request_id' => $payment_request_id,
+			'provider'           => 'paypal',
+		);
+		if ( 'missing_status' !== $access_case ) {
+			$payment['status'] = match ( $access_case ) {
+				'invalid_status' => array(),
+				'unknown_status' => 'processing',
+				'late_authorized' => 'authorized',
+				default => 'pending',
+			};
+		}
+		return $http_response( 200, array( 'data' => $payment ) );
+	}
 	if ( 'malformed' === $access_case ) {
 		return array(
 			'headers'  => array(),
@@ -160,14 +189,21 @@ foreach ( array(
 		$assert( 'completed' === $access_attempts->find( $attempt_id )['status'] && 2 === $access_checks, 'a masked 404 leaves the payment available for independent scheduled completion' );
 	}
 }
-$access_restore();
-$access_case     = 'malformed';
-$access_payments = 0;
-$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ), array( 'attempt_id' => $attempt_id ) );
-$delayed = rest_do_request( $status_request )->get_data()['data'];
-$after   = $access_attempts->find( $attempt_id );
-$assert( ! empty( $delayed['stale'] ) && 'redirect' === ( $delayed['action']['type'] ?? '' ), 'malformed 200 preserves the saved payment action as stale' );
-$assert( (int) $after['poll_count'] === (int) $access_original['poll_count'] + 1 && $after['next_poll_at'] > gmdate( 'Y-m-d H:i:s' ), 'malformed payment status backs off' );
+foreach ( array( 'malformed', 'missing_status', 'unknown_status', 'invalid_status', 'late_pending', 'late_authorized', 'late_failure' ) as $access_case ) {
+	$access_restore();
+	$access_payments = 0;
+	$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ), array( 'attempt_id' => $attempt_id ) );
+	$delayed = rest_do_request( $status_request )->get_data()['data'];
+	$after   = $access_attempts->find( $attempt_id );
+	if ( 'late_failure' === $access_case ) {
+		$assert( 'completed' === $delayed['status'] && ! $delayed['stale'] && null === $after['last_error_code'] && null === $after['next_poll_at'], 'a late timeout cannot mark completion stale' );
+	} elseif ( str_starts_with( $access_case, 'late_' ) ) {
+		$assert( 'pending' === $delayed['status'] && 'none' === $delayed['action']['type'] && ! isset( $delayed['replacement'] ), $access_case . ' preserves authorization without offering another payment' );
+	} else {
+		$assert( ! empty( $delayed['stale'] ) && 'redirect' === ( $delayed['action']['type'] ?? '' ), $access_case . ' preserves the saved payment action as stale' );
+		$assert( (int) $after['poll_count'] === (int) $access_original['poll_count'] + 1 && $after['next_poll_at'] > gmdate( 'Y-m-d H:i:s' ), $access_case . ' backs off' );
+	}
+}
 $access_restore();
 remove_filter( 'pre_http_request', $access_filter, 10 );
 add_filter( 'pre_http_request', $filter, 10, 3 );

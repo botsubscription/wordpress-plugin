@@ -129,7 +129,7 @@ final class AttemptService {
 
 		$currency = $this->currency( $input['pay_currency'] ?? null );
 		if ( null !== $requirements['settlement_currencies'] && ! in_array( $currency, $requirements['settlement_currencies'], true ) ) {
-			throw new CheckoutException( 'Choose an enabled settlement currency.', 'CURRENCY_NOT_SUPPORTED', 422 );
+			throw new CheckoutException( 'Choose an enabled settlement currency.', 'CURRENCY_NOT_SUPPORTED', 422, options_rejected_before_submission: true );
 		}
 
 		if ( null !== $currency ) {
@@ -476,10 +476,14 @@ final class AttemptService {
 					'next_poll_at'    => $this->next_poll_at( $poll_count, $exception->retry_after_seconds() ),
 					'last_error_code' => $this->bounded_code( $exception->error_code() ),
 					'updated_at'      => gmdate( 'Y-m-d H:i:s' ),
-				)
+				),
+				expected: $record
 			);
 
-			$record        = $this->attempts->find( $attempt_id ) ?? $record;
+			$latest = $this->attempts->find( $attempt_id );
+			if ( null !== $latest ) {
+				return $this->public_view( $latest );
+			}
 			$view          = $this->public_view( $record );
 			$view['stale'] = true;
 
@@ -708,9 +712,15 @@ final class AttemptService {
 			throw new CheckoutException( 'BotSubscription returned a payment request already owned by another attempt.', 'PAYMENT_REQUEST_CONFLICT', 502 );
 		}
 
-		$action = $this->action( $resource, $merchant, (string) $record['merchant_account_id'], (string) $record['attempt_id'] );
+		$upstream = is_string( $resource['status'] ?? null ) ? strtolower( $resource['status'] ) : '';
+		if ( null !== $existing_upstream_id && ! in_array( $upstream, array( 'pending', 'authorized', 'completed', 'failed', 'cancelled', 'expired' ), true ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The HTTP status and request ID are exception metadata, outside the message.
+			throw new ApiException( 'BotSubscription returned an invalid payment status.', 'INVALID_RESPONSE_SHAPE', $response->status(), $response->request_id() );
+		}
+		$pending_read = null !== $existing_upstream_id && 'pending' === $upstream;
+		$action       = $this->action( $resource, $merchant, (string) $record['merchant_account_id'], (string) $record['attempt_id'] );
 		// Pending status reads omit the hosted URL supplied at creation.
-		if ( null !== $existing_upstream_id && 'pending' === ( $resource['status'] ?? null )
+		if ( $pending_read
 			&& 'none' === $action['type'] && ! array_key_exists( 'payment_url', $resource )
 			&& 'redirect' === ( $record['action_type'] ?? null ) && Status::ACTION_REQUIRED === $record['status'] ) {
 			$stored = $this->public_view( $record )['action'];
@@ -721,7 +731,6 @@ final class AttemptService {
 			}
 		}
 
-		$upstream   = isset( $resource['status'] ) && is_string( $resource['status'] ) ? $resource['status'] : 'pending';
 		$new_status = Status::from_upstream( $upstream, 'none' !== $action['type'] );
 		$old_status = (string) $record['status'];
 
@@ -740,7 +749,8 @@ final class AttemptService {
 			? null
 			: $this->protector->encrypt( $encoded_action );
 
-		$this->attempts->update(
+		// A pending read must not restore a link cleared by a concurrent authorization.
+		$applied = $this->attempts->update(
 			(string) $record['attempt_id'],
 			array(
 				'upstream_id'     => $upstream_id,
@@ -752,7 +762,8 @@ final class AttemptService {
 				'poll_count'      => $poll_count,
 				'next_poll_at'    => Status::is_terminal( $new_status ) ? null : $this->next_poll_at( $poll_count ),
 				'updated_at'      => gmdate( 'Y-m-d H:i:s' ),
-			)
+			),
+			expected: $pending_read ? $record : null
 		);
 		$this->clear_request_expiry( (string) $record['attempt_id'] );
 
@@ -763,7 +774,11 @@ final class AttemptService {
 		}
 
 		$view = $this->public_view( $updated );
-		if ( null !== $existing_upstream_id && 'pending' === ( $resource['status'] ?? null )
+		if ( $pending_read && ! $applied ) {
+			unset( $view['replacement'], $view['can_restart_topup'] );
+			return $view;
+		}
+		if ( $pending_read
 			&& 'paypal' === ( $resource['provider'] ?? null ) && 'plan' === $view['request_type']
 			&& Status::PENDING === $view['status'] && 'none' === $view['action']['type'] ) {
 			$view['replacement'] = array(
@@ -983,7 +998,7 @@ final class AttemptService {
 			'poll_after'      => Status::is_terminal( (string) $record['status'] ) || $manual_reconciliation
 				? null
 				: min( HOUR_IN_SECONDS, max( 1, $this->poll_wait( $record ) ?? PollingPolicy::next_delay( (int) $record['poll_count'] ) ) ),
-			'stale'           => ! empty( $record['last_error_code'] ) && ! empty( $record['next_poll_at'] ),
+			'stale'           => ! Status::is_terminal( (string) $record['status'] ) && ! empty( $record['last_error_code'] ) && ! empty( $record['next_poll_at'] ),
 		);
 		// Catalog identifiers let the browser label the payment from its own bootstrap data.
 		$view['merchant_account_id'] = empty( $record['merchant_account_id'] ) ? null : (string) $record['merchant_account_id'];

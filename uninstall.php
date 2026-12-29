@@ -10,7 +10,7 @@ $botsubscription_checkout_drop_failed    = false;
 $botsubscription_checkout_uninstall_site = static function () use ( &$botsubscription_checkout_drop_failed ): void {
 	// Plugin folders on the same site share settings, schedules and tables.
 	foreach ( (array) get_option( 'active_plugins', array() ) as $plugin ) {
-		if ( WP_UNINSTALL_PLUGIN !== $plugin && 'botsubscription.php' === basename( $plugin ) ) {
+		if ( WP_UNINSTALL_PLUGIN !== $plugin && in_array( basename( $plugin ), array( 'botsubscription.php', 'botsubscription-checkout.php' ), true ) ) {
 			return;
 		}
 	}

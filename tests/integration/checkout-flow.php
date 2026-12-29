@@ -958,6 +958,7 @@ delete_transient( 'botsubscription_checkout_rate_' . substr( hash( 'sha256', 'at
 $mode           = 'crypto';
 $invalid_crypto = rest_do_request( $attempt_request( '80000000-0000-4000-8000-000000000012' ) );
 $assert( 422 === $invalid_crypto->get_status(), 'plan currency cannot bypass enabled settlement choices' );
+$assert( true === ( $invalid_crypto->get_data()['data']['options_rejected_before_submission'] ?? false ), 'a locally withdrawn plan currency permits refreshing the options' );
 $crypto_response = rest_do_request( $attempt_request( '80000000-0000-4000-8000-000000000002', array( 'pay_currency' => 'USDTARBITRUM' ) ) );
 $crypto_data     = $crypto_response->get_data()['data'] ?? array();
 $assert( 201 === $crypto_response->get_status(), 'crypto checkout creation succeeds' );

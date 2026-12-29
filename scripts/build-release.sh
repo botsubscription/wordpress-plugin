@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+export TZ=UTC
 
 root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 version=$(sed -n "s/^define( 'BOTSUBSCRIPTION_CHECKOUT_VERSION', '\([^']*\)' );$/\1/p" "${root_dir}/botsubscription.php")

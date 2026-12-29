@@ -567,6 +567,9 @@ final class Renderer {
 			),
 		);
 
+		if ( is_multisite() ) {
+			$config['siteId'] = get_current_blog_id();
+		}
 		wp_add_inline_script(
 			self::SCRIPT_HANDLE,
 			'window.BotSubscriptionCheckoutConfig = ' . wp_json_encode( $config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';',

@@ -172,8 +172,10 @@ final class AttemptRepository {
 
 	/**
 	 * @param array<string, int|string|null> $fields Fields to update.
+	 * @param array<string, mixed>|null     $expected Attempt when a status read began.
+	 * @return bool Whether the row changed.
 	 */
-	public function update( string $attempt_id, array $fields, bool $unresolved_only = false ): void {
+	public function update( string $attempt_id, array $fields, bool $unresolved_only = false, ?array $expected = null ): bool {
 		global $wpdb;
 
 		if ( isset( $fields['status'] ) && is_string( $fields['status'] ) && Status::is_terminal( $fields['status'] ) ) {
@@ -208,19 +210,28 @@ final class AttemptRepository {
 		}
 
 		if ( array() === $data ) {
-			return;
+			return false;
 		}
 
-		if ( array_key_exists( 'status', $data ) ) {
-			$this->update_status( $attempt_id, $data, $formats, $unresolved_only );
-			return;
+		if ( null === $expected && array_key_exists( 'status', $data ) ) {
+			return $this->update_status( $attempt_id, $data, $formats, $unresolved_only );
+		}
+
+		$where = array( 'attempt_id' => $attempt_id );
+		if ( null !== $expected ) {
+			if ( isset( $data['status'] ) && ! Status::can_transition( $expected['status'], $data['status'] ) ) {
+				return false;
+			}
+			$where['status']      = $expected['status'];
+			$where['upstream_id'] = $expected['upstream_id'];
+			$where['poll_count']  = $expected['poll_count'];
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Payment action data is written to the attempt table and never cached.
 		$updated = $wpdb->update(
 			Schema::attempts_table(),
 			$data,
-			array( 'attempt_id' => $attempt_id ),
+			$where,
 			$formats,
 			array( '%s' )
 		);
@@ -228,19 +239,20 @@ final class AttemptRepository {
 		if ( false === $updated ) {
 			throw new RuntimeException( 'The checkout attempt could not be updated.' );
 		}
+		return $updated > 0;
 	}
 
 	/**
 	 * @param array<string, int|string|null> $data Validated update fields.
 	 * @param list<string>                   $formats Database formats.
 	 */
-	private function update_status( string $attempt_id, array $data, array $formats, bool $unresolved_only ): void {
+	private function update_status( string $attempt_id, array $data, array $formats, bool $unresolved_only ): bool {
 		global $wpdb;
 
 		for ( $retry = 0; $retry < 3; ++$retry ) {
 			$current = $this->find_for_update( $attempt_id );
 			if ( null === $current || ! is_string( $data['status'] ) || ! Status::can_transition( (string) $current['status'], $data['status'] ) ) {
-				return;
+				return false;
 			}
 
 			$where = array(
@@ -263,11 +275,11 @@ final class AttemptRepository {
 				throw new RuntimeException( 'The checkout attempt could not be updated.' );
 			}
 			if ( $updated > 0 ) {
-				return;
+				return true;
 			}
 			$latest = $this->find_for_update( $attempt_id );
 			if ( null === $latest || $latest['status'] === $current['status'] ) {
-				return;
+				return false;
 			}
 		}
 

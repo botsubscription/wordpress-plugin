@@ -21,7 +21,7 @@ semantic version numbers; unreleased changes are collected under an
 - Apply account page changes when publishing missing pages and schedule manual payment checks independently of the hourly task.
 - Explain how to handle an unreadable API key when testing or removing a webhook.
 - Preserve local activation when rejecting network activation. Honor each site's uninstall preference on multisite.
-- Use a separate checkout cookie for each multisite storefront. Existing multisite buyers must sign in again and may need help checking payments started before the update.
+- Use separate checkout cookies and tab storage names for each multisite storefront. Existing multisite buyers must sign in again and may need help checking payments started before the update.
 - Require WordPress debug logging for diagnostic log entries and clarify cookie lifetime and sign-in service terms.
 - Protect an active installation when deleting another copy of the plugin. Keep checkout visible when a theme shows an excerpt first.
 - Keep billing edits during a local rate limit and allow a fresh hosted plan submission after a confirmed validation failure.

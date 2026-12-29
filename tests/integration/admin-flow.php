@@ -702,7 +702,14 @@ if ( 'verify_saved' === $operation ) {
 	};
 	$options      = new OptionRepository();
 	$assert( 'repair_denied' === $save_section( 'data', 'checkout' ) && $settings === $options->all(), 'a checkout nonce allowed a data settings change' );
+	$options->save( array_merge( $settings, array( 'delete_on_uninstall' => true ) ) );
+	$refuse = static fn( $value, $old ) => $old;
+	add_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse, 10, 2 );
+	$assert( AdminPage::url( 'data', 'settings_not_saved' ) === $save_section( 'data', 'data' ) && $options->delete_on_uninstall(), 'a refused deletion opt-out reports the failure' );
+	$assert( AdminPage::url( 'checkout', 'settings_not_saved' ) === $save_section( 'checkout', 'checkout' ), 'a refused checkout change reports the failure' );
+	remove_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse );
 	$assert( AdminPage::url( 'data', 'saved' ) === $save_section( 'data', 'data' ), 'data settings did not return to the correct page' );
+	$assert( AdminPage::url( 'data', 'saved' ) === $save_section( 'data', 'data' ) && ! $options->delete_on_uninstall(), 'an unchanged save succeeds' );
 	$after_data = $options->all();
 	$assert( 19 === $after_data['attempt_retention_days'] && $after_data['hide_coupon_field'] && $settings['project_id'] === $after_data['project_id'], 'data settings affected the checkout or connection' );
 	$draft = wp_insert_post(
@@ -838,6 +845,19 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 
 	$settings['last_webhook_registration_at'] = gmdate( 'c', time() - PluginConfiguration::WEBHOOK_REPAIR_INTERVAL - 1 );
 	( new OptionRepository() )->save( $settings );
+	$limit   = static function () use ( $response ): array {
+		$failure                           = $response( 429, array( 'code' => 429 ) );
+		$failure['headers']['retry-after'] = '3600';
+		return $failure;
+	};
+	$blocked = static fn( $value, $old ) => $old;
+	add_filter( 'pre_http_request', $limit );
+	add_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $blocked, 10, 2 );
+	$started = time();
+	do_action( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
+	remove_filter( 'pre_http_request', $limit );
+	remove_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $blocked );
+	$assert( wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ) >= $started + 3600, 'automatic repair respects a longer upstream delay even if saving fails' );
 	add_filter( 'pre_http_request', $http_filter, 10, 3 );
 	$refuse  = static function ( $value, $old ) {
 		return empty( $value['webhook_id'] ) ? $value : $old;
@@ -1304,7 +1324,14 @@ if ( in_array( $operation, array( 'remove_credentials_with_webhook', 'remove_cre
 	$_POST['confirm_remove_credentials'] = '1';
 }
 
-if ( in_array( $operation, array( 'save_connection', 'save_invalid' ), true ) ) {
+if ( in_array( $operation, array( 'save_connection', 'save_invalid', 'create_page', 'remove_credentials' ), true ) ) {
+	global $wpdb;
+
+	$before_settings = ( new OptionRepository() )->all();
+	$before_sessions = $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $wpdb->prefix . 'botsubscription_checkout_customer_sessions' ) );
+	$before_traces   = get_option( PluginConfiguration::API_DIAGNOSTICS_OPTION );
+	$drafts          = (int) wp_count_posts( 'page' )->draft;
+
 	$refuse = static fn( $value, $old ) => $old;
 	$stop   = static function ( string $url ): never {
 		throw new RuntimeException( $url );
@@ -1314,7 +1341,15 @@ if ( in_array( $operation, array( 'save_connection', 'save_invalid' ), true ) ) 
 	try {
 		do_action( 'admin_post_' . $action );
 	} catch ( RuntimeException $error ) {
-		$assert( AdminPage::url( 'connection', 'connection_not_saved' ) === $error->getMessage(), 'refused validation write reports a storage error' );
+		$expected = 'create_page' === $operation ? AdminPage::url( 'checkout', 'checkout_page_not_assigned' ) : AdminPage::url( 'connection', 'connection_not_saved' );
+		$assert( $expected === $error->getMessage(), 'refused settings write reports a storage error' );
+		if ( 'create_page' === $operation ) {
+			$assert( (int) wp_count_posts( 'page' )->draft === $drafts + 1 && ( new OptionRepository() )->all() === $before_settings, 'a failed assignment preserves the draft and selection' );
+		}
+		if ( 'remove_credentials' === $operation ) {
+			$assert( ( new OptionRepository() )->all() === $before_settings && get_option( PluginConfiguration::API_DIAGNOSTICS_OPTION ) === $before_traces, 'refused disconnect keeps settings and diagnostics' );
+			$assert( $before_sessions === $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $wpdb->prefix . 'botsubscription_checkout_customer_sessions' ) ), 'refused disconnect preserves customer sessions' );
+		}
 	} finally {
 		remove_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse );
 		remove_filter( 'wp_redirect', $stop, -100 );

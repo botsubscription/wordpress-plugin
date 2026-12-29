@@ -805,7 +805,7 @@ final class PublicController {
 			$error  = $this->checkout_error( $exception );
 			if ( $balance && $exception->method_rejected_before_submission ) {
 				$error->add_data( $error->get_error_data() + array( 'method_rejected_before_submission' => true ) );
-			} elseif ( $balance && $exception->options_rejected_before_submission ) {
+			} elseif ( $exception->options_rejected_before_submission ) {
 				$error->add_data( $error->get_error_data() + array( 'options_rejected_before_submission' => true ) );
 			} elseif ( ! $balance && $exception->hosted_plan_rejected ) {
 				$error->add_data( $error->get_error_data() + array( 'hosted_plan_rejected' => true ) );

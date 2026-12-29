@@ -48,4 +48,9 @@ try {
 } finally {
 	restore_current_blog();
 }
+do_shortcode( '[botsubscription_checkout]' );
+$inline = implode( '', (array) wp_scripts()->get_data( 'botsubscription-checkout', 'before' ) );
+if ( ! str_contains( $inline, '"siteId":' . $store ) ) {
+	WP_CLI::error( 'Checkout tab storage is missing the storefront ID.' );
+}
 WP_CLI::success( 'Checkout sessions remain independent across sites.' );

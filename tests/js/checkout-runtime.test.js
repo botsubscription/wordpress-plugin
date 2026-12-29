@@ -27,9 +27,9 @@ function node(tag) {
 	};
 }
 
-function harness(url = 'https://example.test/checkout', initialStorage = [], portal = {}) {
+function harness(url = 'https://example.test/checkout', initialStorage = [], portal = {}, sharedStorage) {
 	const timers = new Map();
-	const storage = new Map(initialStorage);
+	const storage = sharedStorage || new Map(initialStorage);
 	let timerId = 0;
 	const location = new URL(url);
 	const window = {
@@ -454,6 +454,7 @@ test('billing authentication errors and late saves cannot enable or repopulate t
 	const pending = h.billingForm.submit({ preventDefault() {} });
 	h.requests[h.requests.length - 1].reject(Object.assign(new Error('Sign in again'), { code: 'botsubscription_checkout_authentication_required' }));
 	await pending;
+	assert.equal(h.checkout.state, machine.STATES.UNAUTHENTICATED);
 	assert.equal(h.billingForm.children.find(item => item.type === 'submit').disabled, true);
 	const other = await billingHarness();
 	other.billingForm.querySelector('input[name="name"]').value = 'Changed';
@@ -1444,11 +1445,18 @@ test('refresh retries the requested page after Next fails', async () => {
 	const next = h.pageButton('next').click();
 	h.requests[1].reject(new Error('Unavailable'));
 	await next;
+	assert.equal(h.pageButton('previous').hidden, false);
+	assert.equal(h.pageButton('previous').disabled, false);
+	assert.equal(h.pageButton('next').disabled, true);
 	const retry = h.refresh.click();
 	assert.deepEqual(JSON.parse(h.requests[2].options.body), { offset: 10 });
-	h.requests[2].resolve(historyPage(10, 11, 1));
+	h.requests[2].reject(new Error('Still unavailable'));
 	await retry;
-	assert.equal(h.pageButton('previous').hidden, false);
+	const previous = h.pageButton('previous').click();
+	assert.deepEqual(JSON.parse(h.requests[3].options.body), { offset: 0 });
+	h.requests[3].resolve(historyPage(0, 11, 10));
+	await previous;
+	assert.equal(h.pageButton('previous').disabled, true);
 });
 
 test('account errors reject malformed responses and honor Retry-After across resources', async () => {
@@ -1515,6 +1523,23 @@ test('coupon entry can be omitted entirely and Enter previews without paying', a
 	assert.deepEqual(h.requests.map(r => r.path), ['/requirements', '/coupon-preview']);
 	h.requests.at(-1).resolve({ data: { eligible: false, final_amount: '10', currency: 'USD' } });
 	await new Promise(setImmediate);
+});
+
+test('disabled billing clears the editor but an unconfirmed update stays locked', async () => {
+	for (const disabled of [true, false]) {
+		const h = await billingHarness();
+		h.window.BotSubscriptionCheckoutConfig.messages.billingDisabled = 'Billing disabled';
+		h.billingForm.querySelector('input[name="name"]').value = 'Changed';
+		const pending = h.billingForm.submit({ preventDefault() {} });
+		h.requests.at(-1).reject(Object.assign(new Error('Unavailable'), {
+			code: disabled ? 'botsubscription_checkout_billing_not_available' : 'botsubscription_checkout_billing_update_unconfirmed',
+			status: disabled ? 403 : 401
+		}));
+		await pending;
+		assert.equal(h.billingResult.children.includes(h.billingForm), !disabled);
+		if (disabled) { assert.equal(h.billingResult.children[0].textContent, 'Billing disabled'); }
+		else { assert.equal(h.billingForm.children.find(item => item.type === 'submit').disabled, true); }
+	}
 });
 
 test('a rejected code gives a correction path while outages remain retryable', async () => {
@@ -1999,6 +2024,71 @@ test('email follows the selected gateway and a sole currency stays submittable',
 	assert.equal(h.form.requirementsReady, true);
 });
 
+test('requirements and preview handle lost access without interrupting payment submission', async () => {
+	for (const kind of ['plan', 'balance', 'coupon', 'late']) {
+		const h = formHarness(undefined, false, kind === 'balance' ? 'balance' : '');
+		if (kind === 'balance') {
+			h.requests[0].resolve({ data: { balance: '0', currency: 'USD' } });
+			await h.ready;
+			const result = section(section(h.content, 'account'), 'account-result');
+			result.children.find(item => item.attributes['data-balance-funding']).click();
+		}
+		if (kind === 'coupon' || kind === 'late') {
+			const coupon = section(section(section(h.form, 'order'), 'order-foot'), 'coupon');
+			coupon.querySelector('input').value = 'EXAMPLE';
+			coupon.querySelector('button').click();
+			if (kind === 'late') { h.checkout.state = machine.STATES.SUBMITTING; }
+		}
+		const request = h.requests.at(-1);
+		assert.equal(request.path, kind === 'plan' || kind === 'balance' ? '/requirements' : '/coupon-preview');
+		request.reject(Object.assign(new Error('Expired'), {
+			code: kind === 'balance' ? 'botsubscription_checkout_account_unavailable' : 'botsubscription_checkout_authentication_required'
+		}));
+		await new Promise(setImmediate);
+		assert.equal(h.checkout.state, kind === 'late' ? machine.STATES.SUBMITTING : machine.STATES.UNAUTHENTICATED, kind);
+	}
+});
+
+test('changing merchant honors a requirements rate limit but allows switching after a service error', async () => {
+	for (const status of [429, 503]) {
+		const h = formHarness();
+		h.requests[0].reject(Object.assign(new Error('Unavailable'), { status, retryAfter: 30 }));
+		await new Promise(setImmediate);
+		chooseMerchant(h.form, 'card');
+		if (status === 429) {
+			assert.equal(h.requests.length, 1);
+			assert.equal(h.form.requirementsReady, false);
+			vm.runInContext('Date.now = () => 9999999999999', h.context);
+			chooseMerchant(h.form, 'crypto');
+		}
+		assert.equal(h.requests.length, 2);
+	}
+});
+
+test('a withdrawn settlement currency refreshes options before enabling another hosted submission', async () => {
+	const h = formHarness();
+	h.requests[0].resolve({ data: { email_required: false, settlement_currencies: ['BTC'] } });
+	await new Promise(setImmediate);
+	const currency = h.form.querySelector('select[name="pay_currency"]');
+	const button = h.form.querySelector('button[type="submit"]');
+	h.form.elements = [button, currency];
+	h.form.reportValidity = () => true;
+	h.context.FormData = class { entries() { return [['plan_id', 'plan'], ['merchant_account_id', 'crypto'], ['pay_currency', currency.value]]; } };
+	const submit = h.checkout.submit({ preventDefault() {}, currentTarget: h.form });
+	assert.equal(JSON.parse(h.requests.at(-1).options.body).pay_currency, 'BTC');
+	h.requests.at(-1).reject(Object.assign(new Error('Currency unavailable'), {
+		status: 422, code: 'botsubscription_checkout_currency_not_supported', optionsRejectedBeforeSubmission: true
+	}));
+	await new Promise(setImmediate);
+	assert.equal(h.requests.at(-1).path, '/requirements');
+	assert.equal(button.disabled, true);
+	h.requests.at(-1).resolve({ data: { email_required: false, settlement_currencies: ['USDT'] } });
+	await submit;
+	assert.equal(button.disabled, false);
+	assert.equal(currency.value, 'USDT');
+	assert.equal(h.requests.filter(request => request.path === '/attempts').length, 1);
+});
+
 test('selected requirements use gateway currencies and discard a stale account response', async () => {
 	const h = formHarness();
 	assert.equal(h.form.requirementsReady, false);
@@ -2136,6 +2226,59 @@ test('a browser timeout waits for the saved plan attempt and never posts a secon
 	assert.equal(checkout.state, machine.STATES.COMPLETED);
 	assert.deepEqual(measures, [['BotSubscription checkout', 10]]);
 	assert.equal(h.timers.size, 0);
+});
+
+test('multisite checkout keeps login returns and retries separate in a shared tab', async () => {
+	const prefix = 'botsubscription_checkout_';
+	const shared = new Map();
+	const keys = ['idempotency', 'topup_idempotency', 'topup_recovery', 'received', 'login_page', 'login_payment'];
+	for (const key of keys) {
+		shared.set(prefix + key, 'legacy');
+		shared.set(prefix + key + '_1', 'first');
+	}
+	const h = harness('https://example.test/second/checkout', [], { siteId: 2 }, shared);
+	h.checkout.bootstrapData = signedInBootstrap().data;
+	h.checkout.state = machine.STATES.READY;
+	h.context.FormData = class { entries() { return [['plan_id', id]]; } };
+	const submit = node('button');
+	const form = { elements: [submit], reportValidity: () => true, querySelector: () => submit };
+	let submitted;
+	h.checkout.request = async (path, options) => {
+		if (path === '/auth/logout') { return { data: {} }; }
+		submitted = JSON.parse(options.body).idempotency_key;
+		throw Object.assign(new Error('Retry later'), { status: 422 });
+	};
+	await h.checkout.submit({ preventDefault() {}, currentTarget: form });
+	assert.match(submitted, /^[a-f0-9-]{36}$/);
+	assert.equal(shared.get(prefix + 'idempotency_2'), submitted);
+	for (const key of keys.slice(1)) { shared.set(prefix + key + '_2', 'second'); }
+	await h.checkout.logout({ currentTarget: node('button') });
+	for (const key of keys.slice(0, 4)) { assert.equal(shared.has(prefix + key + '_2'), false); }
+	harness('https://example.test/second/checkout#exchange=example', [], { siteId: 2 }, shared);
+	for (const key of keys) {
+		assert.equal(shared.get(prefix + key), 'legacy');
+		assert.equal(shared.get(prefix + key + '_1'), 'first');
+		assert.equal(shared.has(prefix + key + '_2'), false);
+	}
+});
+
+test('a delayed first read after a top-up conflict allows logout while polling', async () => {
+	const h = await fundingHarness();
+	h.fundingInput('amount').value = '15';
+	const pending = h.fundingForm.submit({ preventDefault() {} });
+	h.requests.at(-1).reject(Object.assign(new Error('Conflict'), {
+		status: 409, code: 'botsubscription_checkout_idempotency_conflict', attemptId: id
+	}));
+	await new Promise(setImmediate);
+	h.requests.at(-1).reject(new Error('Timeout'));
+	await pending;
+	assert.equal(h.checkout.state, machine.STATES.PENDING);
+	assert.ok(h.checkout.pollTimer);
+	const logout = h.checkout.logout({ currentTarget: node('button') });
+	assert.equal(h.requests.at(-1).path, '/auth/logout');
+	h.requests.at(-1).resolve({ data: {} });
+	await logout;
+	assert.equal(h.requests.filter(request => request.path === '/balance/topup').length, 1);
 });
 
 test('gateway timeout recovers a top-up without a second payment submission', async () => {

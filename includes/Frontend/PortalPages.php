@@ -46,18 +46,28 @@ final class PortalPages {
 	}
 
 	/** @return array<string, int> */
-	public function assigned(): array {
+	public function configured_account_ids(): array {
 		$options = $this->options->all();
-		$posts   = self::posts_page_id();
-		$home    = (int) $options['checkout_page_id'];
-		$ids     = array( 'checkout' => $home === $posts ? 0 : $home );
-		$pages   = array_diff( array_map( 'absint', (array) $options['account_page_ids'] ), array( 0, $posts, $home ) );
+		$exclude = array( self::posts_page_id(), (int) $options['checkout_page_id'] );
+		$ids     = array();
+		foreach ( self::sections() as $slug => $label ) {
+			$id = (int) ( $options['account_page_ids'][ $slug ] ?? 0 );
+			if ( $id > 0 && ! in_array( $id, $exclude, true ) ) {
+				$ids[ $slug ] = $id;
+			}
+		}
+		return array_unique( $ids );
+	}
+
+	/** @return array<string, int> */
+	public function assigned(): array {
+		$ids   = array( 'checkout' => $this->checkout_id() );
+		$pages = $this->configured_account_ids();
 		if ( count( $pages ) > 1 && function_exists( '_prime_post_caches' ) ) {
 			_prime_post_caches( $pages, false, false );
 		}
-		foreach ( self::sections() as $slug => $label ) {
-			$id = (int) ( $options['account_page_ids'][ $slug ] ?? 0 );
-			if ( $id > 0 && $id !== $posts && ! in_array( $id, $ids, true ) && 'page' === get_post_type( $id ) && 'trash' !== get_post_status( $id ) ) {
+		foreach ( $pages as $slug => $id ) {
+			if ( 'page' === get_post_type( $id ) && 'trash' !== get_post_status( $id ) ) {
 				$ids[ $slug ] = $id;
 			}
 		}

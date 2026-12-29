@@ -80,6 +80,9 @@ $filter = static function (
 	$request_id = wp_generate_uuid4();
 
 	if ( 'GET' === $method && '/v2/projects/' . $project_id . '/oauth/session' === $path ) {
+		if ( 'customer_limited' === $mode ) {
+			return $response( 429, array( 'code' => 429 ), array( 'retry-after' => '120' ) );
+		}
 		if ( 'nonstandard_status' === $mode ) {
 			return $response( 530, array( 'code' => 530 ), array( 'retry-after' => '120' ) );
 		}
@@ -228,6 +231,17 @@ $filter = static function (
 	}
 
 	if ( 'GET' === $method && str_ends_with( $path, '/payment-requests/' . $payment_id ) ) {
+		if ( 'customer_limited' === $mode ) {
+			return $response(
+				200,
+				array(
+					'data' => array(
+						'payment_request_id' => $payment_id,
+						'status'             => 'completed',
+					),
+				)
+			);
+		}
 		$assert( ( $args['headers']['Authorization'] ?? '' ) === 'Bearer ' . $customer_token, 'replacement rechecks status with the owner credential' );
 		return $response(
 			200,
@@ -529,6 +543,22 @@ $wpdb->update(
 	array( '%s' ),
 	array( '%s' )
 );
+$mode                     = 'customer_limited';
+$scheduled                = new \BotSubscription\Checkout\Storage\AttemptRepository();
+$other                    = $uncertain_row;
+$other['attempt_id']      = wp_generate_uuid4();
+$other['idempotency_key'] = wp_generate_uuid4();
+$other['upstream_id']     = $payment_id;
+$other['next_poll_at']    = null;
+$other['request_payload'] = null;
+$other['updated_at']      = '2020-01-02 00:00:00';
+$scheduled->create( $other );
+$wpdb->update( Schema::attempts_table(), array( 'updated_at' => '2020-01-01 00:00:00' ), array( 'attempt_id' => $uncertain_row['attempt_id'] ) );
+do_action( PluginConfiguration::RECONCILIATION_HOOK );
+$assert( $scheduled->find( $uncertain_row['attempt_id'] )['next_poll_at'] > gmdate( 'Y-m-d H:i:s', time() + 100 ), 'the limited customer receives a retry delay' );
+$assert( 'completed' === $scheduled->find( $other['attempt_id'] )['status'], 'a customer rate limit does not stop project reconciliation' );
+$wpdb->delete( Schema::attempts_table(), array( 'attempt_id' => $other['attempt_id'] ) );
+$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => null ), array( 'attempt_id' => $uncertain_row['attempt_id'] ) );
 $mode         = 'denied_replay';
 $sessions     = new CustomerSessionRepository();
 $login        = $sessions->find( $session_hash );

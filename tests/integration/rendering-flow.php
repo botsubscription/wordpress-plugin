@@ -106,6 +106,12 @@ $renderer->clean_payment_return();
 $renderer->enqueue_page_style();
 $renderer->append_to_selected_page( 'News' );
 $portal = new \BotSubscription\Checkout\Frontend\PortalPages( new \BotSubscription\Checkout\Storage\OptionRepository() );
+global $wpdb;
+$before   = $wpdb->num_queries;
+$excluded = apply_filters( 'wp_list_pages_excludes', array() );
+if ( $before !== $wpdb->num_queries || array_diff( $assignments, $excluded ) || in_array( $page_id, $excluded, true ) ) {
+	WP_CLI::error( 'Automatic navigation should exclude configured account pages without loading their posts.' );
+}
 if ( $page_id !== $portal->checkout_id() ) {
 	WP_CLI::error( 'Checkout lookup returned the wrong page.' );
 }
@@ -114,7 +120,6 @@ foreach ( $assignments as $assignment ) {
 		WP_CLI::error( 'Unrelated content loaded account pages.' );
 	}
 }
-global $wpdb;
 $before = $wpdb->num_queries;
 $loaded = $portal->assigned();
 if ( $wpdb->num_queries > $before + 1 || array_diff_assoc( $assignments, $loaded ) ) {
@@ -173,6 +178,10 @@ add_filter( 'botsubscription_checkout_template_path', $template_filter, 10, 2 );
 add_action( 'botsubscription_checkout_before', $before_hook, 10, 2 );
 add_action( 'botsubscription_checkout_after', $after_hook, 10, 2 );
 $customized = do_shortcode( '[botsubscription_checkout]' );
+$inline     = implode( '', (array) wp_scripts()->get_data( 'botsubscription-checkout', 'before' ) );
+if ( ! str_contains( $inline, 'BotSubscriptionCheckoutConfig' ) || str_contains( $inline, '"siteId":' ) ) {
+	WP_CLI::error( 'Single-site checkout must keep the original tab storage names.' );
+}
 remove_filter( 'botsubscription_checkout_template_path', $template_filter, 10 );
 remove_action( 'botsubscription_checkout_before', $before_hook, 10 );
 remove_action( 'botsubscription_checkout_after', $after_hook, 10 );

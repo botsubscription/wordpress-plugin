@@ -169,6 +169,7 @@ test('directory metadata keeps the installed plugin identity and discloses every
 	assert.match(bootstrap, /^ \* Text Domain: botsubscription$/m);
 	const external = readme.split('= External services =')[1]?.split('== Installation ==')[0];
 	assert.ok(external);
+	assert.match(external, /signed-out visitor[\s\S]*project ID[\s\S]*sign-in options/);
 	const origins = config.match(/https:\/\/api\d*\.botsubscription\.com/g);
 	assert.ok(origins?.length);
 	for (const origin of origins) {

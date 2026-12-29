@@ -3,6 +3,7 @@
 
 	var machine = window.BotSubscriptionCheckoutState;
 	var config = window.BotSubscriptionCheckoutConfig || {};
+	var storageSuffix = Number.isSafeInteger(config.siteId) && config.siteId > 0 ? '_' + config.siteId : '';
 	var IDEMPOTENCY_KEY = 'botsubscription_checkout_idempotency';
 	var TOPUP_IDEMPOTENCY_KEY = 'botsubscription_checkout_topup_idempotency';
 	var TOPUP_RECOVERY_KEY = 'botsubscription_checkout_topup_recovery';
@@ -129,7 +130,7 @@
 
 	function storageGet(key) {
 		try {
-			return window.sessionStorage.getItem(key);
+			return window.sessionStorage.getItem(key + storageSuffix);
 		} catch (error) {
 			return null;
 		}
@@ -137,7 +138,7 @@
 
 	function storageSet(key, value) {
 		try {
-			window.sessionStorage.setItem(key, value);
+			window.sessionStorage.setItem(key + storageSuffix, value);
 		} catch (error) {
 			// Recovery remains available through the HttpOnly browser session.
 		}
@@ -145,7 +146,7 @@
 
 	function storageRemove(key) {
 		try {
-			window.sessionStorage.removeItem(key);
+			window.sessionStorage.removeItem(key + storageSuffix);
 		} catch (error) {
 			// Storage may be disabled without making the active page unusable.
 		}
@@ -1036,9 +1037,11 @@
 		payment.appendChild(retryRequirements);
 
 		var requirementsVersion = 0;
+		var requirementsRetryAt = 0;
+		var formGeneration = this.viewGeneration;
 		var paymentTypeAccount = null;
 		var displayedPlan = null;
-		var updateOptions = async function () {
+		var updateOptions = async function (rejection) {
 			if (this.state === machine.STATES.SUBMITTING) { return; }
 			var version = ++requirementsVersion;
 			retryRequirements.hidden = true;
@@ -1081,22 +1084,33 @@
 			try {
 				var savedChoice = form.querySelector('select[name="payment_method_id"]');
 				submit.textContent = savedChoice && savedChoice.value ? config.messages.paySavedMethod : config.messages.submit;
+				if (!(savedChoice && savedChoice.value) && requirementsRetryAt > Date.now()) {
+					this.statusNode.textContent = config.messages.retryWaiting;
+					retryRequirements.hidden = false;
+					retryRequirements.disabled = true;
+					this.retryTimer = window.setTimeout(function () { retryRequirements.disabled = false; }, requirementsRetryAt - Date.now());
+					this.monitorRemoval();
+					return;
+				}
 				var result = savedChoice && savedChoice.value ? { data: { email_required: false, settlement_currencies: null } } : await this.request('/requirements', {
 					method: 'POST',
 					body: JSON.stringify({ merchant_account_id: account.id })
 				});
-				if (version !== requirementsVersion || form.isConnected === false) { return; }
+				if (formGeneration !== this.viewGeneration || version !== requirementsVersion || form.isConnected === false) { return; }
 				requirements = result.data;
 				if (!validRequirements(requirements)) {
 					throw new Error(config.messages.reqUnavailable);
 				}
 			} catch (error) {
-				if (version !== requirementsVersion || form.isConnected === false) { return; }
+				if (formGeneration !== this.viewGeneration || version !== requirementsVersion || form.isConnected === false) { return; }
+				if (!form.pendingPayment && this.state !== machine.STATES.SUBMITTING && this.handlePaymentAccessError(error)) { return; }
 				showIssue(this.statusNode, config.messages.checkoutIssue, error.message || config.messages.reqUnavailable, error);
 				retryRequirements.hidden = false;
 				retryRequirements.disabled = Number.isFinite(error.retryAfter) && error.retryAfter > 0;
 				if (retryRequirements.disabled) {
-					this.retryTimer = window.setTimeout(function () { retryRequirements.disabled = false; }, Math.min(error.retryAfter, 3600) * 1000);
+					var delay = Math.min(error.retryAfter, 3600) * 1000;
+					if (error.status === 429) { requirementsRetryAt = Date.now() + delay; }
+					this.retryTimer = window.setTimeout(function () { retryRequirements.disabled = false; }, delay);
 					this.monitorRemoval();
 				}
 				return;
@@ -1141,8 +1155,10 @@
 				: (this.bootstrapData.auth_restricted_total > 0
 					? config.messages.ready + ' ' + config.messages.authRestrictedPlans
 					: config.messages.ready);
+			if (rejection) { showIssue(this.statusNode, config.messages.checkoutIssue, rejection.message, rejection); }
 		}.bind(this);
 
+		form.refreshRequirements = updateOptions;
 		form.addEventListener('change', function (event) {
 			if (event.target.name === 'payment_method_id') {
 				storageRemove(IDEMPOTENCY_KEY);
@@ -1555,7 +1571,7 @@
 			} catch (error) {
 				if (generation !== this.viewGeneration || !document.documentElement.contains(panel)) { return; }
 				control.defer(error);
-				current = null;
+				current = kind;
 				offset = requestedOffset;
 				total = 0;
 				if (this.handlePaymentAccessError(error, topup)) { return; }
@@ -1675,6 +1691,13 @@
 				this.renderBilling(parent, response.data, control, reload, buttons);
 			} catch (error) {
 				if (generation !== this.viewGeneration || !document.documentElement.contains(form)) { return; }
+				if (this.handlePaymentAccessError(error)) { return; }
+				if (error.code === 'botsubscription_checkout_billing_not_available' && error.status === 403) {
+					buttons.splice(buttons.indexOf(save), 2);
+					parent.replaceChildren();
+					this.renderBilling(parent, { enabled: false }, control, reload, buttons);
+					return;
+				}
 				var limited = error.code === 'botsubscription_checkout_rate_limited' && error.status === 429;
 				if (limited || (error.code === 'botsubscription_checkout_invalid_billing_input' && error.status === 422)) {
 					control.defer(error);
@@ -1853,6 +1876,7 @@
 					if (generation !== this.viewGeneration || !document.documentElement.contains(form)) { return; }
 					requirementsControl.defer(error);
 					if (version !== revision) { return; }
+				if (!frozenBody && this.state !== machine.STATES.SUBMITTING && this.handlePaymentAccessError(error)) { return; }
 					retry.hidden = false;
 					status.textContent = failureText(error);
 				} finally {
@@ -2120,6 +2144,7 @@
 			} catch (error) {
 				control.defer(error);
 				if (current()) {
+					if (!form.pendingPayment && this.state !== machine.STATES.SUBMITTING && this.handlePaymentAccessError(error)) { return; }
 					var rejected = error.status === 404 || error.status === 422;
 					result.replaceChildren(text('p', rejected ? config.messages.couponRejected : config.messages.couponUnavailable));
 				}
@@ -2694,6 +2719,11 @@
 				form.lockedInputs.forEach(function (input) { input.disabled = false; });
 				submit.textContent = form.originalLabel;
 				this.setState(machine.STATES.READY, '');
+				if (freshPlan && !body.payment_method_id && !body.replace_attempt_id && error.status === 422 &&
+					error.optionsRejectedBeforeSubmission === true && error.code === 'botsubscription_checkout_currency_not_supported') {
+					await form.refreshRequirements(error);
+					return;
+				}
 				var title = subscribed ? config.messages.activeMembership : config.messages.checkoutIssue;
 				if (inProgress || renewing) { title = renewing ? config.messages.renewingPlan : config.messages.openOrder; }
 				showIssue(this.statusNode, title, message, error, action);
@@ -3102,7 +3132,7 @@
 					poll_after: 5
 				};
 			}
-			if (this.state === machine.STATES.READY || this.state === machine.STATES.LOADING) {
+			if (this.state === machine.STATES.READY || this.state === machine.STATES.LOADING || this.state === machine.STATES.SUBMITTING) {
 				this.setState(machine.STATES.PENDING, config.messages.statusRefreshDelayed);
 			} else {
 				this.statusNode.textContent = config.messages.statusRefreshDelayed;

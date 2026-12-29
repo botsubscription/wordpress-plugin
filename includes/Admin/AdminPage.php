@@ -446,7 +446,7 @@ final class AdminPage {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- valid_secret_input checks the original credential bytes before use.
 		$submitted_key = is_string( $_POST['api_key'] ?? null ) ? trim( wp_unslash( $_POST['api_key'] ) ) : '';
 
-		$next = $current;
+		$next = array();
 		if ( '' === $section || 'checkout' === $section ) {
 			$page_id = isset( $_POST['checkout_page_id'] ) ? absint( $_POST['checkout_page_id'] ) : (int) $current['checkout_page_id'];
 			if ( $page_id > 0 && ( PortalPages::posts_page_id() === $page_id || in_array( $page_id, $current['account_page_ids'], true ) || 'page' !== get_post_type( $page_id ) || 'trash' === get_post_status( $page_id ) ) ) {
@@ -465,8 +465,7 @@ final class AdminPage {
 			$next['webhook_retention_days'] = $this->bounded_days( absint( wp_unslash( $_POST['webhook_retention_days'] ?? 14 ) ) );
 		}
 		if ( 'checkout' === $section || 'data' === $section ) {
-			$this->options->save( $next );
-			$this->redirect( 'saved', $section );
+			$this->redirect( $this->options->save_result( $current, $next ) ? 'saved' : 'settings_not_saved', $section );
 		}
 
 		if ( $has_api_key ) {
@@ -482,10 +481,7 @@ final class AdminPage {
 		}
 
 		if ( $has_api_key ) {
-			$next['project_id'] = (string) $current['project_id'];
-			$next['api_key']    = (string) $current['api_key'];
-			$this->options->save( $next );
-			$this->redirect( 'saved' );
+			$this->redirect( $this->options->save_result( $current, $next ) ? 'saved' : 'settings_not_saved' );
 		}
 
 		if ( '' === $submitted_key ) {
@@ -618,6 +614,7 @@ final class AdminPage {
 		$messages = array(
 			'website_project_mismatch'                 => array( 'error', __( 'The saved website proof belongs to another project. Check your project ID or remove the local proof before switching projects.', 'botsubscription' ) ),
 			'saved'                                    => array( 'success', __( 'Settings saved.', 'botsubscription' ) ),
+			'settings_not_saved'                       => array( 'error', __( 'WordPress could not save your settings. Review the current values before retrying.', 'botsubscription' ) ),
 			'connection_saved'                         => array( 'success', __( 'The connection was verified, the project credentials were saved, and the webhook was registered automatically.', 'botsubscription' ) ),
 			'connection_saved_local'                   => array( 'success', __( 'Connection verified and credentials saved. Local checkout will check payment status by polling.', 'botsubscription' ) ),
 			'connection_saved_webhook_failed'          => array( 'error', __( 'The project credentials were verified and saved, but webhook registration failed. Event delivery is degraded until the automatic repair or an immediate manual retry succeeds.', 'botsubscription' ) ),
@@ -654,6 +651,7 @@ final class AdminPage {
 			'invalid_account_pages'                    => array( 'error', __( 'Choose a different editable page for each account section.', 'botsubscription' ) ),
 			'account_pages_failed'                     => array( 'error', __( 'Some pages could not be published or assigned. Assign any pages already published before trying again.', 'botsubscription' ) ),
 			'checkout_page_created'                    => array( 'success', __( 'A draft checkout page was created and selected. Review it before publishing.', 'botsubscription' ) ),
+			'checkout_page_not_assigned'               => array( 'error', __( 'WordPress created the checkout draft but could not select it. Select the existing draft in checkout settings before publishing.', 'botsubscription' ) ),
 			'checkout_page_exists'                     => array( 'warning', __( 'The selected checkout page already exists.', 'botsubscription' ) ),
 			'checkout_page_failed'                     => array( 'error', __( 'The checkout page could not be created.', 'botsubscription' ) ),
 			'checkout_design_page_missing'             => array( 'error', __( 'Select a valid checkout page before adding the editable checkout block.', 'botsubscription' ) ),

@@ -47,10 +47,12 @@ https://api.botsubscription.com and https://api2.botsubscription.com for
 eligible retries. Scheduled checks use the same service to reconcile payments
 and maintain the webhook connection.
 
-When checkout loads, WordPress sets an opaque browser cookie. It replaces
+When checkout loads for a signed-out visitor, WordPress sends the project ID
+to BotSubscription to find out which sign-in options are available.
+WordPress sets an opaque browser cookie when checkout loads. It replaces
 the cookie at sign-in. Each cookie lasts for the checkout record retention
 period set at that time, from 4 to 30 days (7 days by default). On multisite,
-each site uses a separate checkout cookie name.
+each site uses separate names for its checkout cookie and tab storage.
 
 At sign-in, the browser opens Telegram or Discord through BotSubscription.
 WordPress exchanges a one-time code with BotSubscription using the site
@@ -219,7 +221,7 @@ keeps or removes its own data according to its uninstall setting.
 * Keep payment redirects on the assigned pages and identify recurring plans before payment.
 * Keep draft page assignments and preserve existing page content when adding the checkout block.
 * Respect WordPress page permissions, debug logging settings and each site's uninstall preference on multisite.
-* Keep checkout sign-ins separate across multisite storefronts. After updating, multisite buyers must sign in again and may be unable to resume open payments. Check each payment in BotSubscription before retrying.
+* Keep sign-ins and payment retries separate across multisite storefronts. Clear cached checkout pages and scripts after updating. Multisite buyers must sign in again and may be unable to resume open payments. Check each payment in BotSubscription before retrying.
 * Explain what to do when WordPress cannot read the saved API key.
 * Avoid duplicate checkouts in synced patterns and keep manual payment checks separate from the hourly schedule.
 * Let buyers change an unavailable saved method before a new balance payment starts.

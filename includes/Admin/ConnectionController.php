@@ -235,8 +235,9 @@ final class ConnectionController {
 			$this->redirect( 'checkout_page_failed' );
 		}
 
-		$settings['checkout_page_id'] = $result;
-		$this->options->save( $settings );
+		if ( ! $this->options->save_result( $settings, array( 'checkout_page_id' => $result ) ) ) {
+			$this->redirect( 'checkout_page_not_assigned' );
+		}
 		$this->redirect( 'checkout_page_created' );
 	}
 
@@ -296,26 +297,30 @@ final class ConnectionController {
 			$this->redirect( 'remove_webhook_before_credentials' );
 		}
 
-		$settings['project_id']                               = '';
-		$settings['api_key']                                  = '';
-		$settings['webhook_id']                               = '';
-		$settings['webhook_secret']                           = '';
-		$settings['webhook_auto_repair']                      = true;
-		$settings['last_webhook_registration_at']             = '';
-		$settings['last_webhook_registration_code']           = '';
-		$settings['last_webhook_registration_http_status']    = 0;
-		$settings['last_webhook_registration_request_id']     = '';
-		$settings['last_health_check_at']                     = '';
-		$settings['last_health_check_code']                   = '';
-		$settings['last_health_check_stage']                  = '';
-		$settings['last_health_check_http_status']            = 0;
-		$settings['last_health_check_request_id']             = '';
-		$settings['last_health_check_target']                 = '';
-		$settings['last_health_check_plan_count']             = 0;
-		$settings['last_health_check_without_chats']          = 0;
-		$settings['last_health_check_merchant_account_count'] = 0;
-		$settings['last_health_check_environment']            = '';
-		$this->options->save( $settings );
+		$fields = array(
+			'project_id'                               => '',
+			'api_key'                                  => '',
+			'webhook_id'                               => '',
+			'webhook_secret'                           => '',
+			'webhook_auto_repair'                      => true,
+			'last_webhook_registration_at'             => '',
+			'last_webhook_registration_code'           => '',
+			'last_webhook_registration_http_status'    => 0,
+			'last_webhook_registration_request_id'     => '',
+			'last_health_check_at'                     => '',
+			'last_health_check_code'                   => '',
+			'last_health_check_stage'                  => '',
+			'last_health_check_http_status'            => 0,
+			'last_health_check_request_id'             => '',
+			'last_health_check_target'                 => '',
+			'last_health_check_plan_count'             => 0,
+			'last_health_check_without_chats'          => 0,
+			'last_health_check_merchant_account_count' => 0,
+			'last_health_check_environment'            => '',
+		);
+		if ( ! $this->options->save_result( $settings, $fields, true ) ) {
+			$this->redirect( 'connection_not_saved' );
+		}
 		$this->traces->clear();
 		\BotSubscription\Checkout\Support\CheckoutTiming::prune( true );
 		delete_transient( \BotSubscription\Checkout\Auth\WebsiteProof::CACHE );

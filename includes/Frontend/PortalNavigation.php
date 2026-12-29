@@ -22,9 +22,7 @@ final class PortalNavigation {
 		if ( is_admin() || wp_is_serving_rest_request() ) {
 			return array();
 		}
-		$assigned = $this->pages->assigned();
-		unset( $assigned['checkout'] );
-		return array_values( $assigned );
+		return array_values( $this->pages->configured_account_ids() );
 	}
 
 	/**

@@ -80,7 +80,8 @@ final class Scheduler {
 				)
 			);
 			wp_clear_scheduled_hook( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
-			$this->schedule_repair_after( time() + PluginConfiguration::WEBHOOK_REPAIR_INTERVAL );
+			$retry_after = $exception instanceof ApiException ? $exception->retry_after_seconds() : null;
+			$this->schedule_repair_after( time() + max( PluginConfiguration::WEBHOOK_REPAIR_INTERVAL, $retry_after ?? 0 ) );
 		}
 	}
 
@@ -115,8 +116,8 @@ final class Scheduler {
 				$this->attempt_service->reconcile_record( $attempt );
 			} catch ( Throwable $exception ) {
 				$this->attempts->defer_failed_check( $attempt, $exception instanceof ApiException ? $exception->retry_after_seconds() : null );
-				// Both reconciliation loops use the same project credential.
-				if ( $exception instanceof ApiException && 429 === $exception->http_status() ) {
+				// Unresolved creations use a customer credential, independent of the project's allowance.
+				if ( ! empty( $attempt['upstream_id'] ) && $exception instanceof ApiException && 429 === $exception->http_status() ) {
 					return;
 				}
 				$this->logger->debug(

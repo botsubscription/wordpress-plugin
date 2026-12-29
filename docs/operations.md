@@ -39,8 +39,10 @@ login, so it never proves ownership alone. A new login carries over only that
 customer's own attempts. Payments of another customer or of a previously
 connected project stay hidden until retention removes them.
 
-On multisite, version 1.0.2 adds the site ID to the checkout cookie name.
-Update any cache exclusions that match the old name exactly. Allow active
+On multisite, version 1.0.2 adds the site ID to the checkout cookie and
+browser tab storage names. Checkout ignores older shared retry keys and
+sign-in return details. Clear cached checkout pages and scripts after
+upgrading. Update cache exclusions that match the old cookie name. Allow active
 checkouts to finish before upgrading. Existing buyers must sign in again
 on each site and may be unable to resume a payment from the old session.
 Webhook processing and scheduled reconciliation continue. Check the original
