@@ -210,7 +210,7 @@ final class AttemptService {
 		}
 
 		if ( Status::COMPLETED === $prior['status'] ) {
-			$this->remember_completed_purchase( $record, $prior );
+			$this->remember_completed_purchase( $record, $prior_id );
 			return $this->public_view( $prior );
 		}
 		if ( Status::is_terminal( $prior['status'] ) || 'MANUAL_RECONCILIATION_REQUIRED' === $prior['last_error_code']
@@ -228,10 +228,7 @@ final class AttemptService {
 			}
 			$view = $this->apply_response( $prior, $response, array( 'provider' => '' ) );
 			if ( Status::COMPLETED === $view['status'] ) {
-				$confirmed = $this->attempts->find( $prior['attempt_id'] );
-				if ( null !== $confirmed && Status::COMPLETED === $confirmed['status'] ) {
-					$this->remember_completed_purchase( $record, $confirmed );
-				}
+				$this->remember_completed_purchase( $record, $prior_id );
 				return $view;
 			}
 			if ( 'pending' !== $resource['status'] || Status::ACTION_REQUIRED !== $view['status'] ) {
@@ -246,7 +243,11 @@ final class AttemptService {
 				&& 'stripe' === ( $this->public_view( $prior )['action']['provider'] ?? null )
 				&& Status::ACTION_REQUIRED === $prior['status'] && 'redirect' === $prior['action_type']
 				&& true === apply_filters( 'botsubscription_checkout_hosted_actions', true ) ) {
-				return $this->close_pending_checkout( $prior, $customer );
+				$closed = $this->close_pending_checkout( $prior, $customer );
+				if ( Status::COMPLETED === ( $closed['status'] ?? null ) ) {
+					$this->remember_completed_purchase( $record, $prior_id );
+				}
+				return $closed;
 			}
 		} catch ( ApiException | CheckoutException ) {
 			return null;
@@ -908,10 +909,10 @@ final class AttemptService {
 
 	/**
 	 * @param array<string, mixed> $record Rejected or submitting checkout.
-	 * @param array<string, mixed> $prior  Confirmed completed checkout.
 	 */
-	private function remember_completed_purchase( array $record, array $prior ): void {
-		if ( ! $this->completed_purchase_matches( $record, $prior ) ) {
+	private function remember_completed_purchase( array $record, string $prior_id ): void {
+		$prior = $this->attempts->find( $prior_id );
+		if ( null === $prior || ! $this->completed_purchase_matches( $record, $prior ) ) {
 			return;
 		}
 

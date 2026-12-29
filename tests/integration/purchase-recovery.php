@@ -132,7 +132,7 @@ foreach ( $cases as $scenario => $sequence ) {
 	$view = $attempt->get_data()['data'] ?? array();
 	if ( in_array( $scenario, array( 'completed', 'completed_mapping', 'captured', 'concurrent' ), true ) ) {
 		$assert( 'completed' === $view['status'] && $view['attempt_id'] === $prior_id, 'a completed order takes precedence over another purchase' );
-		if ( 'completed_mapping' === $scenario ) {
+		if ( in_array( $scenario, array( 'completed_mapping', 'captured' ), true ) ) {
 			$failed_row = $wpdb->get_row(
 				$wpdb->prepare( 'SELECT * FROM %i WHERE idempotency_key = %s', Schema::attempts_table(), $order_key ),
 				ARRAY_A
