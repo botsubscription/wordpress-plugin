@@ -126,6 +126,10 @@ $http_filter = static function ( $preempt, array $request, string $url ) use ( $
 	}
 
 	if ( 'GET' === $method && str_contains( $path, '/plans' ) ) {
+		if ( in_array( $operation, array( 'save_invalid', 'save_connection' ), true ) ) {
+			$options = new OptionRepository();
+			$options->save( array_merge( $options->all(), array( 'last_reconciliation_at' => 'save_invalid' === $operation ? '2026-01-01 01:00:00' : '2026-01-01 02:00:00' ) ) );
+		}
 		if ( 'check_timeout' === $operation ) {
 			return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 15000 milliseconds' );
 		}
@@ -446,6 +450,7 @@ if ( 'verify_local_connection' === $operation ) {
 
 if ( 'verify_invalid' === $operation ) {
 	$settings = ( new OptionRepository() )->all();
+	$assert( '2026-01-01 01:00:00' === $settings['last_reconciliation_at'], 'failed validation preserves concurrent settings' );
 	$assert( '' === $settings['project_id'], 'invalid project credentials were persisted' );
 	$assert( '' === $settings['api_key'], 'invalid API key was persisted' );
 	$assert( 'UNAUTHORIZED' === $settings['last_health_check_code'], 'invalid credential failure code was not persisted' );
@@ -540,6 +545,7 @@ if ( 'verify_saved' === $operation ) {
 	$assert( 1 === (int) $settings['last_health_check_without_chats'] && str_contains( $render_admin(), 'Plans without chat access: 1' ), 'successful connection warns about plans without chat targets' );
 	$assert( $webhook_id === $settings['webhook_id'], 'webhook was not registered automatically after connection' );
 	$assert( 11 === $settings['attempt_retention_days'], 'registration preserves concurrent retention edits' );
+	$assert( '2026-01-01 02:00:00' === $settings['last_reconciliation_at'], 'successful validation preserves concurrent settings' );
 	$assert( $secret === $protector->decrypt( (string) $settings['webhook_secret'] ), 'automatic webhook secret was not protected' );
 	$markup = $render_admin( 'connection' );
 	$assert( str_contains( $markup, 'API credentials passed the last connection check' ), 'verified API credential indicator is missing' );
@@ -845,10 +851,12 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	};
 	add_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse, 10, 2 );
 	add_filter( 'pre_http_request', $observe, 9, 2 );
+	$repair_started = time();
 	do_action( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
 	remove_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse, 10 );
 	remove_filter( 'pre_http_request', $observe, 9 );
 	$assert( 1 === $deleted && '' === ( new OptionRepository() )->all()['webhook_id'] && false !== wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ), 'failed registration storage cleans up the remote webhook and leaves repair scheduled' );
+	$assert( wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ) >= $repair_started + PluginConfiguration::WEBHOOK_REPAIR_INTERVAL, 'failed registration storage respects the repair interval' );
 	do_action( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
 	remove_filter( 'pre_http_request', $http_filter, 10 );
 	$repaired = ( new OptionRepository() )->all();
@@ -895,7 +903,7 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	$assert( 7 === substr_count( $pages_markup, '<option value="0">Use checkout page</option>' ), 'all account selectors offer the checkout fallback' );
 	$assert( 7 === preg_match_all( '/&nbsp;&nbsp;History &(?:amp|#0*38); receipts<\/option>/', $pages_markup ), 'nested drafts under checkout remain selectable with escaped titles' );
 	$assert( 1 === substr_count( $pages_markup, '<option value="' . $child_page . '" selected=' ), 'only the assigned section selects the draft' );
-	$publish_pages = static function ( array $pages, ?string $stale = null ) use ( $assert, $render_admin ): void {
+	$publish_pages = static function ( array $pages, ?string $stale = null, ?string $expected = null ) use ( $assert, $render_admin ): void {
 		preg_match( '/name="page_snapshot" value="([a-f0-9]+)"/', $render_admin( 'pages' ), $snapshot );
 		$action               = 'botsubscription_checkout_account_pages';
 		$_POST                = array(
@@ -911,13 +919,22 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 		try {
 			do_action( 'admin_post_' . $action );
 		} catch ( RuntimeException $exception ) {
-			$assert( AdminPage::url( 'pages', null === $stale ? 'account_pages_saved' : 'account_pages_changed' ) === $exception->getMessage(), 'account page reassignment failed' );
+			$assert( AdminPage::url( 'pages', $expected ?? ( null === $stale ? 'account_pages_saved' : 'account_pages_changed' ) ) === $exception->getMessage(), 'account page reassignment failed' );
 		} finally {
 			remove_filter( 'wp_redirect', $redirect, -100 );
 			unset( $_REQUEST['_wpnonce'] );
 			$_POST = array();
 		}
 	};
+
+	$refuse_pages = static fn( $value, $old ) => $old;
+	$published    = (int) wp_count_posts( 'page' )->publish;
+	add_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse_pages, 10, 2 );
+	$publish_pages( array( 'payment-history' => '0' ), null, 'account_pages_failed' );
+	$assert( (int) wp_count_posts( 'page' )->publish === $published, 'failed page reassignment stops publication' );
+	$publish_pages( array(), null, 'account_pages_failed' );
+	$assert( (int) wp_count_posts( 'page' )->publish === $published + 1, 'publication stops after the first failed assignment' );
+	remove_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse_pages );
 	$publish_pages(
 		array(
 			'payment-history' => '0',
@@ -1287,5 +1304,21 @@ if ( in_array( $operation, array( 'remove_credentials_with_webhook', 'remove_cre
 	$_POST['confirm_remove_credentials'] = '1';
 }
 
+if ( in_array( $operation, array( 'save_connection', 'save_invalid' ), true ) ) {
+	$refuse = static fn( $value, $old ) => $old;
+	$stop   = static function ( string $url ): never {
+		throw new RuntimeException( $url );
+	};
+	add_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse, 10, 2 );
+	add_filter( 'wp_redirect', $stop, -100 );
+	try {
+		do_action( 'admin_post_' . $action );
+	} catch ( RuntimeException $error ) {
+		$assert( AdminPage::url( 'connection', 'connection_not_saved' ) === $error->getMessage(), 'refused validation write reports a storage error' );
+	} finally {
+		remove_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse );
+		remove_filter( 'wp_redirect', $stop, -100 );
+	}
+}
 do_action( 'admin_post_' . $action );
 $fail( 'admin action did not terminate after redirect' );

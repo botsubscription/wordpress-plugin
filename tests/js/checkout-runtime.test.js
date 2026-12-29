@@ -364,6 +364,23 @@ test('billing unrelated edits preserve an authoritative state value for a non-US
 	assert.equal(saved.children.find(item => item.type === 'button').disabled, false);
 });
 
+test('switching back to the original country discards a temporary US state', async () => {
+	const profile = Object.assign(billingProfile(), { country: 'BG', state_code: null });
+	const h = await billingHarness({ enabled: true, profile });
+	const country = h.billingForm.querySelector('input[name="country"]');
+	country.value = 'US';
+	country.input();
+	h.billingForm.querySelector('input[name="state_code"]').value = 'CA';
+	country.value = 'BG';
+	country.input();
+	h.billingForm.querySelector('input[name="name"]').value = 'Updated';
+	const pending = h.billingForm.submit({ preventDefault() {} });
+	const request = h.requests.at(-1);
+	assert.deepEqual(JSON.parse(request.options.body), { changes: { name: 'Updated' } });
+	request.resolve({ data: { enabled: true, profile: { ...profile, name: 'Updated' } } });
+	await pending;
+});
+
 test('uncertain billing save never retries until a deliberate authoritative reload', async () => {
 	const h = await billingHarness();
 	h.billingForm.querySelector('input[name="name"]').value = 'Changed';
@@ -772,6 +789,9 @@ test('completed top-up recovery refreshes the amount and badge or leaves only co
 		const h = formHarness([{ id, provider: 'paypal' }], false, 'balance', true);
 		h.window.BotSubscriptionCheckoutConfig.messages.balanceCompleted = 'Funds added';
 		h.checkout.bootstrapData.active_topup_attempt_id = id;
+		const key = '40000000-0000-4000-8000-000000000003';
+		h.storage.set('botsubscription_checkout_topup_idempotency', key);
+		h.storage.set('botsubscription_checkout_topup_recovery', id + '|' + key);
 		h.requests[0].resolve({ data: { balance: '0', currency: 'USD' } });
 		await new Promise(setImmediate);
 		h.requests[1].resolve({ data: { attempt_id: id, request_type: 'balance', status: 'completed', poll_after: null } });
@@ -785,11 +805,14 @@ test('completed top-up recovery refreshes the amount and badge or leaves only co
 		assert.equal(h.checkout.balanceBadge.textContent, failed ? '' : '25 USD');
 		assert.equal(result.querySelector('strong')?.textContent, failed ? undefined : '25 USD');
 		assert.equal(h.checkout.bootstrapData.active_topup_attempt_id, null);
+		assert.equal(h.storage.has('botsubscription_checkout_topup_idempotency'), false);
+		assert.equal(h.storage.has('botsubscription_checkout_topup_recovery'), false);
 	}
 });
 
 test('top-up review keeps the previous order accessible and requires an explicit new hosted submission', async () => {
-	for (const stale of [false, true]) {
+	for (const scenario of ['normal', 'stale', 'prior-key', 'different-key']) {
+		const stale = scenario === 'stale';
 		const h = formHarness([{ id, provider: 'paypal' }], false, 'balance', true);
 		h.checkout.bootstrapData.active_topup_attempt_id = id;
 		h.requests[0].resolve({ data: { balance: '0', currency: 'USD' } });
@@ -811,11 +834,47 @@ test('top-up review keeps the previous order accessible and requires an explicit
 		const form = result.children.find(c => c.attributes['data-balance-form']);
 		form.reportValidity = () => true;
 		form.querySelector('input[name="balance_amount"]').value = '5';
+		const key = 'botsubscription_checkout_topup_idempotency';
+		const originalKey = '40000000-0000-4000-8000-000000000003';
+		if (scenario.endsWith('-key')) { h.storage.set(key, originalKey); }
 		const submitted = form.submit({ preventDefault() {} });
 		const body = JSON.parse(h.requests[3].options.body);
 		assert.equal(body.replace_attempt_id, id);
 		assert.equal(body.payment_method_id, undefined);
 		assert.ok(body.idempotency_key);
+		if (scenario.endsWith('-key')) {
+			const attemptId = scenario === 'prior-key' ? id : '40000000-0000-4000-8000-000000000004';
+			assert.equal(body.idempotency_key, originalKey);
+			h.requests[3].reject(Object.assign(new Error('Conflict'), { status: 409, code: 'botsubscription_checkout_idempotency_conflict', attemptId }));
+			await new Promise(setImmediate);
+			if (scenario === 'different-key') {
+				assert.equal(h.requests[4].path, '/attempts/' + attemptId);
+				h.requests[4].resolve({ data: { attempt_id: attemptId, request_type: 'balance', status: 'pending', poll_after: 5 } });
+				await submitted;
+				assert.equal(h.storage.get(key), originalKey);
+				h.checkout.stopPolling();
+				continue;
+			}
+			await submitted;
+			assert.equal(h.requests.length, 4);
+			assert.equal(h.storage.has(key), false);
+			const replacement = form.submit({ preventDefault() {} });
+			await form.submit({ preventDefault() {} });
+			assert.equal(h.requests.length, 5);
+			const next = JSON.parse(h.requests[4].options.body);
+			assert.notEqual(next.idempotency_key, originalKey);
+			assert.equal(next.replace_attempt_id, id);
+			h.requests[4].reject(new Error('Timeout'));
+			await replacement;
+			assert.equal(h.storage.get(key), next.idempotency_key);
+			vm.runInContext('Date.now = () => 9999999999999', h.context);
+			const retry = form.submit({ preventDefault() {} });
+			assert.equal(h.requests[5].options.body, h.requests[4].options.body);
+			h.requests[5].resolve({ data: { attempt_id: '40000000-0000-4000-8000-000000000005', request_type: 'balance', status: 'completed', poll_after: null } });
+			await retry;
+			assert.equal(h.storage.has(key), false);
+			continue;
+		}
 		h.requests[3].resolve({ data: { attempt_id: id, request_type: 'balance', status: 'completed', poll_after: null } });
 		await submitted;
 		assert.equal(h.checkout.state, machine.STATES.COMPLETED);
@@ -1331,6 +1390,20 @@ test('a top-up conflict releases only its matching key after confirmed terminal 
 		await pending;
 		assert.equal(h.storage.get(key), scenario === 'completed' ? undefined : scenario === 'replaced' ? id : stored);
 		if (scenario === 'pending') {
+			const association = 'botsubscription_checkout_topup_recovery';
+			assert.equal(h.storage.get(association), id + '|' + stored);
+			for (const mode of ['return', 'stale', 'changed', 'malformed', 'logout']) {
+				const tab = harness('https://example.test/checkout?botsubscription_attempt=' + id, h.storage);
+				tab.checkout.bootstrapData = signedInBootstrap().data;
+				tab.checkout.request = async () => ({ data: { ...completed, stale: mode === 'stale' } });
+				if (mode === 'changed') { tab.storage.set(key, id); }
+				if (mode === 'malformed') { tab.storage.set(association, 'invalid|' + stored); }
+				if (mode === 'logout') { await tab.checkout.logout({ currentTarget: node('button') }); }
+				else { await tab.checkout.refreshAttempt(id); }
+				const cleared = mode === 'return' || mode === 'logout';
+				assert.equal(tab.storage.has(key), !cleared, mode);
+				assert.equal(tab.storage.has(association), !cleared, mode);
+			}
 			const refresh = h.checkout.refreshAttempt(id);
 			h.requests.at(-1).resolve({ data: completed });
 			await refresh;
@@ -2708,6 +2781,18 @@ test('checkout lists owned plans last as static cards and selects the first purc
 	assert.equal(h.content.children.at(-1).href, 'https://example.test/checkout?bs_page=memberships');
 });
 
+test('an unavailable account during plan checks clears the purchase form', async () => {
+	const h = formHarness();
+	h.checkout.csrfToken = 'synthetic';
+	const pending = h.checkout.renderReady();
+	h.requests.at(-1).reject(Object.assign(new Error('Account unavailable'), { code: 'botsubscription_checkout_account_unavailable' }));
+	await pending;
+	assert.equal(h.checkout.state, machine.STATES.UNAUTHENTICATED);
+	assert.equal(h.checkout.bootstrapData.authentication.authenticated, false);
+	assert.equal(h.content.children.length, 0);
+	assert.equal(h.status.textContent, 'Account unavailable');
+});
+
 test('unavailable plan checks preserve authoritative checkout and ignore stale replies', async () => {
 	for (const scenario of ['timeout', 'malformed', 'stale']) {
 		const h = formHarness();
@@ -2971,6 +3056,13 @@ test('a hosted payment shows the plan and provider without implying the current 
 	assert.equal(panel.children[2], link);
 	assert.equal(link.focused, true);
 	assert.equal(link.attributes['aria-busy'], undefined);
+	for (const moved of [false, true]) {
+		h.context.document.activeElement = h.checkout.refreshButton;
+		const poll = h.checkout.refreshAttempt(id);
+		h.context.document.activeElement = moved ? link : null;
+		await poll;
+		assert.equal(Boolean(h.checkout.refreshButton.focused), !moved);
+	}
 	const before = new Set(h.timers.keys());
 	link.click();
 	assert.equal(link.attributes['aria-busy'], 'true');

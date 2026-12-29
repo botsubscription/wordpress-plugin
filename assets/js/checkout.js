@@ -5,6 +5,7 @@
 	var config = window.BotSubscriptionCheckoutConfig || {};
 	var IDEMPOTENCY_KEY = 'botsubscription_checkout_idempotency';
 	var TOPUP_IDEMPOTENCY_KEY = 'botsubscription_checkout_topup_idempotency';
+	var TOPUP_RECOVERY_KEY = 'botsubscription_checkout_topup_recovery';
 	var RECEIPT_KEY = 'botsubscription_checkout_received';
 	var sharedExchangePromise = null;
 
@@ -147,6 +148,21 @@
 			window.sessionStorage.removeItem(key);
 		} catch (error) {
 			// Storage may be disabled without making the active page unusable.
+		}
+	}
+
+	function clearTopupKey(expected) {
+		if (expected && storageGet(TOPUP_IDEMPOTENCY_KEY) !== expected) { return; }
+		storageRemove(TOPUP_RECOVERY_KEY);
+		storageRemove(TOPUP_IDEMPOTENCY_KEY);
+	}
+
+	// Only a confirmed balance read can retire a key linked by an earlier conflict.
+	function releaseRecoveredTopup(data) {
+		if (data.request_type !== 'balance' || data.stale || !machine.isTerminal(machine.fromAttempt(data))) { return; }
+		var key = storageGet(TOPUP_IDEMPOTENCY_KEY);
+		if (validAttemptId(key) && validAttemptId(data.attempt_id) && storageGet(TOPUP_RECOVERY_KEY) === data.attempt_id + '|' + key) {
+			clearTopupKey(key);
 		}
 	}
 
@@ -361,7 +377,6 @@
 		this.bootstrapData = null;
 		this.csrfToken = '';
 		this.attempt = null;
-		this.topupRecovery = null;
 		this.pollTimer = null;
 		this.pollStartedAt = 0;
 		this.requestControllers = new Set();
@@ -852,6 +867,7 @@
 					this.renderLogin(config.messages.loginRequired);
 					return;
 				}
+				if (this.handlePaymentAccessError(error)) { return; }
 				unavailable = true;
 			}
 		}
@@ -1519,6 +1535,7 @@
 							this.renderTopupRecovery(result, data.currency, control, prior.data);
 							return;
 						}
+						releaseRecoveredTopup(prior.data);
 						this.bootstrapData.active_topup_attempt_id = null;
 						var completedTopup = prior.data.status === 'completed';
 						result.appendChild(text('p', completedTopup ? config.messages.balanceCompleted : this.messageForAttempt(machine.fromAttempt(prior.data))));
@@ -1638,7 +1655,9 @@
 			var changes = {};
 			fields.forEach(function (field) {
 				var value = field === 'email' ? inputs[field].value : inputs[field].value.trim();
-				if (field === 'state_code' && inputs.country.value !== 'US' && inputs.country.value !== data.profile.country) { value = ''; }
+				if (field === 'state_code' && inputs.country.value !== 'US') {
+					value = inputs.country.value === data.profile.country ? data.profile.state_code : '';
+				}
 				value = value === '' ? null : value;
 				if (value !== data.profile[field]) { changes[field] = value; }
 			});
@@ -1920,12 +1939,12 @@
 					var data = response && response.data;
 					if (!data || !validAttemptId(data.attempt_id) || !validAttemptView(data, data.attempt_id) || data.request_type !== 'balance') { throw new Error(config.messages.fundingUncertain); }
 					this.attempt = data;
-					storageRemove(TOPUP_IDEMPOTENCY_KEY);
+					clearTopupKey(candidate.idempotency_key);
 					this.renderAttempt();
 				} catch (error) {
 					if (generation !== this.viewGeneration || !document.documentElement.contains(form)) { return; }
 					if (this.handlePaymentAccessError(error)) {
-						storageRemove(TOPUP_IDEMPOTENCY_KEY);
+						clearTopupKey(candidate.idempotency_key);
 						return;
 					}
 					// The provider can return the same error code after a charge was submitted.
@@ -1934,8 +1953,12 @@
 					var rejectedMethod = freshSubmission && methodUnavailable;
 					var rejectedOptions = freshSubmission && error.status === 422 && error.optionsRejectedBeforeSubmission === true
 						&& (error.code === 'botsubscription_checkout_currency_not_supported' || error.code === 'botsubscription_checkout_network_not_supported');
-					if (rejectedMethod || rejectedOptions || rejectedConfiguration(error) || error.code === 'botsubscription_checkout_invalid_topup_amount' || error.code === 'botsubscription_checkout_invalid_save_consent') {
-						if (rejectedMethod || rejectedOptions || rejectedConfiguration(error)) { storageRemove(TOPUP_IDEMPOTENCY_KEY); }
+					var ownedConflict = error.status === 409 && validAttemptId(error.attemptId) && validAttemptId(candidate.idempotency_key)
+						&& (error.code === 'botsubscription_checkout_idempotency_conflict' || error.code === 'botsubscription_checkout_replay_unverifiable')
+						&& storageGet(TOPUP_IDEMPOTENCY_KEY) === candidate.idempotency_key;
+					var priorKey = ownedConflict && error.attemptId === previousTopup && candidate.replace_attempt_id === previousTopup;
+					if (priorKey || rejectedMethod || rejectedOptions || rejectedConfiguration(error) || error.code === 'botsubscription_checkout_invalid_topup_amount' || error.code === 'botsubscription_checkout_invalid_save_consent') {
+						if (priorKey || rejectedMethod || rejectedOptions || rejectedConfiguration(error)) { clearTopupKey(candidate.idempotency_key); }
 						frozenBody = null;
 						[amount, merchant.field, method.select, loadMethods, retry, submit].forEach(function (input) { input.disabled = false; });
 						consent.disabled = consentField.hidden;
@@ -1954,14 +1977,14 @@
 						}
 						if (rejectedMethod || rejectedOptions) { loadRequirements(); }
 						this.setState(machine.STATES.FAILED, '');
-						showIssue(this.statusNode, config.messages.checkoutIssue, error.message, error);
+						showIssue(this.statusNode, config.messages.checkoutIssue, priorKey ? config.messages.topupWarning : error.message, error);
 						this.statusNode.setAttribute('tabindex', '-1');
 						this.statusNode.focus();
 						return;
 					}
 					if (validAttemptId(error.attemptId)) {
-						if (error.code === 'botsubscription_checkout_idempotency_conflict' || error.code === 'botsubscription_checkout_replay_unverifiable') {
-							this.topupRecovery = { attemptId: error.attemptId, key: candidate.idempotency_key };
+						if (ownedConflict) {
+							storageSet(TOPUP_RECOVERY_KEY, error.attemptId + '|' + candidate.idempotency_key);
 						}
 						await this.refreshAttempt(error.attemptId);
 						return;
@@ -2139,7 +2162,7 @@
 				body: '{}'
 			});
 			storageRemove(IDEMPOTENCY_KEY);
-			storageRemove(TOPUP_IDEMPOTENCY_KEY);
+			clearTopupKey();
 			storageRemove(RECEIPT_KEY);
 			this.balanceLabel = '';
 			this.attempt = null;
@@ -3014,6 +3037,7 @@
 		window.clearTimeout(this.statusRefreshTimer);
 		if (this.countdown) { this.countdown.hidden = true; }
 		var button = this.refreshButton;
+		var restoreFocus = !manual && button && document.activeElement === button;
 		if (button) {
 			button.disabled = true;
 			button.textContent = config.messages.checkingStatus;
@@ -3029,11 +3053,7 @@
 			if (!validAttemptView(data, attemptId)) {
 				throw new Error(config.messages.statusRefreshDelayed);
 			}
-			var recovery = this.topupRecovery;
-			if (recovery && recovery.attemptId === attemptId && data.request_type === 'balance' && !data.stale && machine.isTerminal(machine.fromAttempt(data))) {
-				if (storageGet(TOPUP_IDEMPOTENCY_KEY) === recovery.key) { storageRemove(TOPUP_IDEMPOTENCY_KEY); }
-				this.topupRecovery = null;
-			}
+			releaseRecoveredTopup(data);
 			if (manual) { this.nextRefreshAt = Date.now() + 5000; }
 			if (data.stale) { this.nextRefreshAt = Math.max(this.nextRefreshAt, Date.now() + (data.poll_after || 5) * 1000); }
 			this.refreshInFlight = false;
@@ -3052,6 +3072,10 @@
 				this.statusNode.textContent = config.messages.action_required;
 				this.schedulePoll(data.poll_after);
 				this.renderStatusRefresh();
+				if (restoreFocus && !this.refreshButton.disabled &&
+					(!document.activeElement || document.activeElement === document.body || document.activeElement === button)) {
+					this.refreshButton.focus();
+				}
 			} else {
 				this.renderAttempt();
 			}

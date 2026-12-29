@@ -420,11 +420,12 @@ final class AdminPage {
 			}
 			$ids[ $slug ] = $id;
 		}
-		$settings['account_page_ids'] = $ids;
-		if ( count( array_unique( $settings['account_page_ids'] ) ) !== count( $settings['account_page_ids'] ) ) {
+		if ( count( array_unique( $ids ) ) !== count( $ids ) ) {
 			$this->redirect( 'invalid_account_pages', 'pages' );
 		}
-		$this->options->save( $settings );
+		if ( ! $this->options->save_result( $settings, array( 'account_page_ids' => $ids ) ) ) {
+			$this->redirect( 'account_pages_failed', 'pages' );
+		}
 		if ( $publish && ! $portal->publish_missing() ) {
 			$this->redirect( 'account_pages_failed', 'pages' );
 		}
@@ -522,7 +523,15 @@ final class AdminPage {
 		$next['project_id']          = $project;
 		$next['webhook_auto_repair'] = true;
 		$this->clear_secret( $api_key );
-		$this->options->save( $next );
+		$changes = array();
+		foreach ( $next as $field => $value ) {
+			if ( ! array_key_exists( $field, $current ) || $value !== $current[ $field ] ) {
+				$changes[ $field ] = $value;
+			}
+		}
+		if ( ! $this->options->save_result( $current, $changes, true ) ) {
+			$this->redirect( 'connection_not_saved' );
+		}
 		delete_transient( 'botsubscription_checkout_storefront' );
 
 		if ( $this->webhooks->uses_local_polling() ) {
@@ -643,7 +652,7 @@ final class AdminPage {
 			'account_pages_saved'                      => array( 'success', __( 'Account pages saved. Share the published links from the checkout page settings.', 'botsubscription' ) ),
 			'account_pages_changed'                    => array( 'warning', __( 'Page assignments changed while this form was open. Review the current selections and try again.', 'botsubscription' ) ),
 			'invalid_account_pages'                    => array( 'error', __( 'Choose a different editable page for each account section.', 'botsubscription' ) ),
-			'account_pages_failed'                     => array( 'error', __( 'Some pages could not be published. Review the saved assignments before trying again.', 'botsubscription' ) ),
+			'account_pages_failed'                     => array( 'error', __( 'Some pages could not be published or assigned. Assign any pages already published before trying again.', 'botsubscription' ) ),
 			'checkout_page_created'                    => array( 'success', __( 'A draft checkout page was created and selected. Review it before publishing.', 'botsubscription' ) ),
 			'checkout_page_exists'                     => array( 'warning', __( 'The selected checkout page already exists.', 'botsubscription' ) ),
 			'checkout_page_failed'                     => array( 'error', __( 'The checkout page could not be created.', 'botsubscription' ) ),
@@ -795,10 +804,10 @@ final class AdminPage {
 	 * @param array<string, mixed> $current Existing settings.
 	 */
 	private function save_failed_candidate( array $current, ConnectionResult $result, ?string &$api_key ): never {
-		$this->options->save( array_merge( $current, $result->option_fields( 'candidate' ) ) );
+		$saved = $this->options->save_result( $current, $result->option_fields( 'candidate' ), true );
 		$this->logger->debug( 'connection_candidate_rejected', $result->log_context() );
 		$this->clear_secret( $api_key );
-		$this->redirect( 'connection_validation_failed' );
+		$this->redirect( $saved ? 'connection_validation_failed' : 'connection_not_saved' );
 	}
 
 	private function clear_secret( ?string &$secret ): void {

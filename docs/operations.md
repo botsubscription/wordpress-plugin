@@ -75,6 +75,11 @@ If the service rate limits the project during a scheduled payment read,
 the batch stops. Queued notifications remain eligible for their own jobs.
 Manual checks use the customer's separate allowance.
 
+When a buyer requests a new PayPal top-up and WordPress confirms the
+stored retry key belongs to the earlier order, the buyer must press the
+button again to start the replacement. The earlier link can still work.
+Use only the new link to avoid funding the account twice.
+
 When checkout creation times out or returns an unreadable success response
 before an upstream ID is known, WordPress keeps
 the exact request encrypted and replays it with the same idempotency key. After

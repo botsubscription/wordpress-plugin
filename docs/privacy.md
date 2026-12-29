@@ -71,6 +71,10 @@ the selected merchant before submitting a charge. Ownership is checked
 server-side; saved-method display data remains page-local. Hosted and saved-method
 payment keep raw card data outside WordPress. Uncertain recovery retains the
 same request and idempotency key without silently changing the funding source.
+After a top-up conflict, the tab can keep the opaque attempt ID alongside
+the retry key in session storage. This lets a confirmed final status clear
+the matching key after a provider redirect. The association grants no
+access to payment data and is removed with the key or at logout.
 Schema 5 stores a typed balance
 attempt without a plan identifier in the existing operational ledger; existing
 encryption, expiry and deletion rules apply. No local wallet ledger is created,

@@ -145,13 +145,34 @@ $failed = $events->find( $event_id );
 $assert( 'retry' === $failed['status'] && 0 === $status_calls, 'failed lookup does not discard an accepted event' );
 $assert( strtotime( $failed['next_attempt_at'] . ' UTC' ) === wp_next_scheduled( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $event_id ) ), 'a short retry replaces the original queued callback' );
 $events->update( $event_id, array( 'next_attempt_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ) );
+$second       = $completed_event;
+$second['id'] = wp_generate_uuid4();
+$assert( 202 === $dispatch( $second )->get_status(), 'a second event is due in the same batch' );
+// Only the event queue should be due for this pass, including when several fixtures share an upstream ID.
+$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() + 900 ) ), array( 'project_id' => $project_id ) );
+$wpdb->update( Schema::events_table(), array( 'received_at' => '2020-01-01 00:00:00' ), array( 'event_id' => $event_id ) );
 $before = time();
-do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $event_id );
+do_action( PluginConfiguration::RECONCILIATION_HOOK );
+$assert( 1 === $status_calls && 'accepted' === $events->find( $second['id'] )['status'] && 'retry' === $events->find( $event_id )['status'], 'a rate-limited event leaves the rest of the batch untouched' );
 $retry = $events->find( $event_id );
 $next  = strtotime( $retry['next_attempt_at'] . ' UTC' );
 $assert( $next >= $before + 900 && wp_next_scheduled( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $event_id ) ) === $next, 'webhook retry respects the upstream delay' );
 do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $event_id );
 $assert( 1 === $status_calls && $retry === $events->find( $event_id ), 'early callback leaves the retry budget intact' );
+$fail_status_read = static function ( string $sql ): string {
+	static $failed_once = false;
+	if ( ! $failed_once && str_contains( $sql, 'SELECT * FROM' ) && str_contains( $sql, 'WHERE attempt_id =' ) ) {
+		$failed_once = true;
+		return 'SELECT * FROM botsubscription_missing_test_table';
+	}
+	return $sql;
+};
+$suppress         = $wpdb->suppress_errors();
+add_filter( 'query', $fail_status_read );
+do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $second['id'] );
+remove_filter( 'query', $fail_status_read );
+$wpdb->suppress_errors( $suppress );
+$assert( 'retry' === $events->find( $second['id'] )['status'], 'a transient status read failure retries the event' );
 $events->update( $event_id, array( 'next_attempt_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ) );
 do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $completed_event['id'] );
 $processed = $wpdb->get_row(

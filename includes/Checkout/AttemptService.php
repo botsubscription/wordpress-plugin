@@ -464,7 +464,7 @@ final class AttemptService {
 			if ( in_array( $status, array( 401, 403, 404 ), true ) ) {
 				throw new CheckoutException( 'The checkout attempt was not found.', 'ATTEMPT_NOT_FOUND', 404 );
 			}
-			if ( $status > 0 && $status < 500 && ! in_array( $status, array( 408, 429 ), true ) ) {
+			if ( ! $this->is_retryable_payment_error( $exception ) ) {
 				throw $exception;
 			}
 
@@ -774,6 +774,13 @@ final class AttemptService {
 		return $view;
 	}
 
+	private function is_retryable_payment_error( ApiException $exception ): bool {
+		$status = $exception->http_status();
+		return in_array( $status, array( 0, 408, 429 ), true ) || $status >= 500
+			|| ( $status >= 200 && $status < 300
+				&& in_array( $exception->error_code(), array( 'MALFORMED_RESPONSE', 'RESPONSE_TOO_LARGE', 'INVALID_RESPONSE_SHAPE', 'INCONSISTENT_RESPONSE' ), true ) );
+	}
+
 	/**
 	 * @param array<string, mixed>      $record Local record.
 	 * @param array<string, mixed>|null $existing_purchase Earlier payment confirmed by the service.
@@ -781,12 +788,7 @@ final class AttemptService {
 	 */
 	private function handle_creation_error( array $record, ApiException $exception, ?array $existing_purchase = null, bool $initial_hosted_plan = false ): array {
 		$error_code = 401 === $exception->http_status() ? 'AUTHENTICATION_REQUIRED' : $exception->error_code();
-		$retryable  = 0 === $exception->http_status()
-			|| ( $exception->http_status() >= 200 && $exception->http_status() < 300
-				&& in_array( $error_code, array( 'MALFORMED_RESPONSE', 'RESPONSE_TOO_LARGE', 'INVALID_RESPONSE_SHAPE', 'INCONSISTENT_RESPONSE' ), true ) )
-			|| 408 === $exception->http_status()
-			|| 429 === $exception->http_status()
-			|| $exception->http_status() >= 500
+		$retryable  = $this->is_retryable_payment_error( $exception )
 			|| ( in_array( $exception->error_code(), array( 'SUBSCRIPTION_IN_PROGRESS', 'IDEMPOTENCY_KEY_IN_PROGRESS' ), true ) && 409 === $exception->http_status() );
 
 		$status     = $retryable ? Status::PENDING : Status::FAILED;

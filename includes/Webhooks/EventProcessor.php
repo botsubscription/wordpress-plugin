@@ -32,20 +32,21 @@ final class EventProcessor {
 		add_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $this, 'process' ) );
 	}
 
-	public function process( string $event_id ): void {
+	/** Returns false when the project is rate limited and the batch should stop. */
+	public function process( string $event_id ): bool {
 		$event = $this->events->find( $event_id );
 
 		if ( null === $event || ! in_array( (string) $event['status'], array( 'accepted', 'retry' ), true )
 			|| $event['project_id'] !== $this->options->project_id()
 			|| (string) $event['next_attempt_at'] > gmdate( 'Y-m-d H:i:s' ) ) {
-			return;
+			return true;
 		}
 
 		$event_type = (string) $event['event_type'];
 
 		if ( 'webhook.test' === $event_type ) {
 			$this->finish( $event_id, 'processed' );
-			return;
+			return true;
 		}
 
 		if ( ! in_array(
@@ -59,14 +60,14 @@ final class EventProcessor {
 			true
 		) ) {
 			$this->finish( $event_id, 'ignored' );
-			return;
+			return true;
 		}
 
 		$payment_request_id = (string) ( $event['payment_request_id'] ?? '' );
 
 		if ( '' === $payment_request_id ) {
 			$this->finish( $event_id, 'ignored', 'MISSING_PAYMENT_REQUEST_ID' );
-			return;
+			return true;
 		}
 
 		try {
@@ -75,16 +76,18 @@ final class EventProcessor {
 		} catch ( CheckoutException $exception ) {
 			if ( 'ATTEMPT_NOT_FOUND' === $exception->error_code() ) {
 				$this->finish( $event_id, 'ignored', 'ATTEMPT_NOT_FOUND' );
-				return;
+				return true;
 			}
 
 			$this->retry( $event, $exception->error_code() );
 		} catch ( ApiException $exception ) {
 			$this->retry( $event, $exception->error_code(), $exception->retry_after_seconds() );
+			return 429 !== $exception->http_status();
 		} catch ( Throwable $exception ) {
 			$this->logger->debug( 'webhook_processing_failed', array( 'error_type' => get_class( $exception ) ) );
 			$this->retry( $event, 'PROCESSING_FAILED' );
 		}
+		return true;
 	}
 
 	private function retry( array $event, string $error_code, ?int $retry_after = null ): void {

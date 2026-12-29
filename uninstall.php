@@ -45,11 +45,15 @@ $botsubscription_checkout_uninstall_site = static function () use ( &$botsubscri
 		$failed  = $failed || false === $dropped;
 	}
 
+	if ( ! $failed && ! delete_option( $option_name ) ) {
+		// WordPress can cache a missing option even when the database refused the deletion.
+		wp_cache_delete( 'notoptions', 'options' );
+		wp_cache_delete( $option_name, 'options' );
+		$failed = false !== get_option( $option_name, false );
+	}
 	if ( $failed ) {
 		$botsubscription_checkout_drop_failed = true;
 		update_option( $option_name, array( 'delete_on_uninstall' => true ), false );
-	} else {
-		delete_option( $option_name );
 	}
 	delete_option( 'botsubscription_checkout_api_diagnostics' );
 	delete_option( 'botsubscription_checkout_origin_proof' );
@@ -118,5 +122,5 @@ if ( ! is_multisite() ) {
 }
 
 if ( $botsubscription_checkout_drop_failed ) {
-	wp_die( esc_html__( 'WordPress could not remove all BotSubscription tables. Ask your host to allow table deletion, then retry deleting the plugin.', 'botsubscription' ) );
+	wp_die( esc_html__( 'WordPress could not remove all BotSubscription tables or settings. Ask your host to check database permissions, then retry deleting the plugin.', 'botsubscription' ) );
 }

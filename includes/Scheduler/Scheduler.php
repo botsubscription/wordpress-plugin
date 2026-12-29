@@ -43,13 +43,17 @@ final class Scheduler {
 	}
 
 	public function schedule_webhook_repair(): void {
+		$this->schedule_repair_after( 0 );
+	}
+
+	private function schedule_repair_after( int $earliest ): void {
 		$repair_at = $this->webhooks->auto_repair_at();
 
 		if ( null === $repair_at || false !== wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ) ) {
 			return;
 		}
 
-		$scheduled = wp_schedule_single_event( $repair_at, PluginConfiguration::REPAIR_WEBHOOK_HOOK, array(), true );
+		$scheduled = wp_schedule_single_event( max( $earliest, $repair_at ), PluginConfiguration::REPAIR_WEBHOOK_HOOK, array(), true );
 
 		if ( is_wp_error( $scheduled ) || false === $scheduled ) {
 			$this->logger->debug(
@@ -76,7 +80,7 @@ final class Scheduler {
 				)
 			);
 			wp_clear_scheduled_hook( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
-			$this->schedule_webhook_repair();
+			$this->schedule_repair_after( time() + PluginConfiguration::WEBHOOK_REPAIR_INTERVAL );
 		}
 	}
 
@@ -126,7 +130,9 @@ final class Scheduler {
 		}
 
 		foreach ( $this->events->due( $project_id, 50 ) as $event ) {
-			$this->event_processor->process( (string) $event['event_id'] );
+			if ( ! $this->event_processor->process( (string) $event['event_id'] ) ) {
+				return;
+			}
 		}
 
 		$this->options->save_result( $settings, array( 'last_reconciliation_at' => gmdate( 'Y-m-d H:i:s' ) ) );

@@ -30,19 +30,28 @@ $stop      = static function (): Closure {
 		throw new RuntimeException( $message );
 	};
 };
-add_filter( 'query', $deny_drop );
+
+$deny_settings = static function ( string $sql ): string {
+	return str_starts_with( $sql, 'DELETE FROM' ) && str_contains( $sql, 'botsubscription_checkout_settings' ) ? '' : $sql;
+};
 add_filter( 'wp_die_handler', $stop, PHP_INT_MAX );
-try {
-	require WP_PLUGIN_DIR . '/botsubscription/uninstall.php';
-	WP_CLI::error( 'A failed table drop was not reported.' );
-} catch ( RuntimeException $error ) {
-	if ( ! str_contains( $error->getMessage(), 'could not remove all' ) || array( 'delete_on_uninstall' => true ) !== get_option( 'botsubscription_checkout_settings' ) ) {
-		WP_CLI::error( 'Incomplete uninstall did not retain only the deletion preference.' );
+foreach ( array( $deny_drop, $deny_settings ) as $deny ) {
+	update_option( 'botsubscription_checkout_settings', $settings, false );
+	add_filter( 'query', $deny );
+	try {
+		require WP_PLUGIN_DIR . '/botsubscription/uninstall.php';
+		WP_CLI::error( 'Incomplete deletion was not reported.' );
+	} catch ( RuntimeException $error ) {
+		wp_cache_delete( 'notoptions', 'options' );
+		wp_cache_delete( 'botsubscription_checkout_settings', 'options' );
+		if ( ! str_contains( $error->getMessage(), 'could not remove all' ) || array( 'delete_on_uninstall' => true ) !== get_option( 'botsubscription_checkout_settings' ) ) {
+			WP_CLI::error( 'Incomplete uninstall did not retain only the deletion preference.' );
+		}
+	} finally {
+		remove_filter( 'query', $deny );
 	}
-} finally {
-	remove_filter( 'query', $deny_drop );
-	remove_filter( 'wp_die_handler', $stop, PHP_INT_MAX );
 }
+remove_filter( 'wp_die_handler', $stop, PHP_INT_MAX );
 require WP_PLUGIN_DIR . '/botsubscription/uninstall.php';
 
 $attempts_table          = $wpdb->prefix . 'botsubscription_checkout_attempts';

@@ -86,6 +86,13 @@ $access_filter   = static function ( $preempt, $args, $url ) use ( &$access_case
 	}
 	$assert( 'Bearer ' . $access_rolled === $auth, 'the payment read uses the newly rolled customer token' );
 	++$access_payments;
+	if ( 'malformed' === $access_case ) {
+		return array(
+			'headers'  => array(),
+			'body'     => '{',
+			'response' => array( 'code' => 200 ),
+		);
+	}
 	$code = match ( $access_case ) {
 		'forbidden' => 403,
 		'missing' => 404,
@@ -153,6 +160,14 @@ foreach ( array(
 		$assert( 'completed' === $access_attempts->find( $attempt_id )['status'] && 2 === $access_checks, 'a masked 404 leaves the payment available for independent scheduled completion' );
 	}
 }
+$access_restore();
+$access_case     = 'malformed';
+$access_payments = 0;
+$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ), array( 'attempt_id' => $attempt_id ) );
+$delayed = rest_do_request( $status_request )->get_data()['data'];
+$after   = $access_attempts->find( $attempt_id );
+$assert( ! empty( $delayed['stale'] ) && 'redirect' === ( $delayed['action']['type'] ?? '' ), 'malformed 200 preserves the saved payment action as stale' );
+$assert( (int) $after['poll_count'] === (int) $access_original['poll_count'] + 1 && $after['next_poll_at'] > gmdate( 'Y-m-d H:i:s' ), 'malformed payment status backs off' );
 $access_restore();
 remove_filter( 'pre_http_request', $access_filter, 10 );
 add_filter( 'pre_http_request', $filter, 10, 3 );

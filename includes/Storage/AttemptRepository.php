@@ -238,7 +238,7 @@ final class AttemptRepository {
 		global $wpdb;
 
 		for ( $retry = 0; $retry < 3; ++$retry ) {
-			$current = $this->find( $attempt_id );
+			$current = $this->find_for_update( $attempt_id );
 			if ( null === $current || ! is_string( $data['status'] ) || ! Status::can_transition( (string) $current['status'], $data['status'] ) ) {
 				return;
 			}
@@ -265,13 +265,23 @@ final class AttemptRepository {
 			if ( $updated > 0 ) {
 				return;
 			}
-			$latest = $this->find( $attempt_id );
+			$latest = $this->find_for_update( $attempt_id );
 			if ( null === $latest || $latest['status'] === $current['status'] ) {
 				return;
 			}
 		}
 
 		throw new RuntimeException( 'The checkout attempt changed while it was being updated.' );
+	}
+
+	private function find_for_update( string $attempt_id ): ?array {
+		global $wpdb;
+
+		$row = $this->find( $attempt_id );
+		if ( null === $row && '' !== (string) $wpdb->last_error ) {
+			throw new RuntimeException( 'The checkout attempt could not be read.' );
+		}
+		return $row;
 	}
 
 	/**

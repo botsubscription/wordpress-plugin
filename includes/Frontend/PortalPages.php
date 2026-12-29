@@ -117,9 +117,12 @@ final class PortalPages {
 				update_post_meta( $id, '_wp_page_template', $template );
 			}
 			// Persist each assignment so a partial run can continue without duplicates.
-			$options                              = $this->options->all();
-			$options['account_page_ids'][ $slug ] = $id;
-			$this->options->save( $options );
+			$options              = $this->options->all();
+			$assignments          = $options['account_page_ids'];
+			$assignments[ $slug ] = $id;
+			if ( ! $this->options->save_result( $options, array( 'account_page_ids' => $assignments ) ) ) {
+				return false;
+			}
 		}
 		return true;
 	}
