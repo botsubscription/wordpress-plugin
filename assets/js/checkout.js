@@ -377,6 +377,10 @@
 
 	Checkout.prototype.start = async function () {
 		this.monitorRemoval();
+		var generation = this.viewGeneration;
+		var active = function () {
+			return generation === this.viewGeneration && document.documentElement.contains(this.root);
+		}.bind(this);
 
 		if (this.root.getAttribute('data-configured') !== 'true') {
 			this.setState(machine.STATES.CONFIGURATION_ERROR, config.messages.configurationError);
@@ -395,11 +399,13 @@
 				(authReturn.projectId === null || validAttemptId(authReturn.projectId))) {
 				try {
 					await this.completeLogin(authReturn.exchange, authReturn.projectId);
+					if (!active()) { return; }
 					if (destination) {
 						window.location.replace(destination.href);
 						return;
 					}
 				} catch (loginError) {
+					if (!active()) { return; }
 					loginMessage = failureText(loginError);
 				}
 			} else {
@@ -409,6 +415,7 @@
 
 		try {
 			var payload = await this.request('/bootstrap', { method: 'GET' });
+			if (!active()) { return; }
 			if (!validBootstrap(payload && payload.data)) {
 				var invalid = new Error(config.messages.invalidBootstrap);
 				invalid.code = 'INVALID_BOOTSTRAP';
@@ -431,7 +438,7 @@
 
 			this.renderReady();
 		} catch (error) {
-			this.renderLoadError(error);
+			if (active()) { this.renderLoadError(error); }
 		}
 	};
 
@@ -1264,6 +1271,7 @@
 					downloadTimers.add(expiryTimer);
 				} catch (error) {
 					if (generation !== this.viewGeneration || !document.documentElement.contains(row)) { return; }
+					if (this.handlePaymentAccessError(error)) { return; }
 					control.defer(error);
 					target.replaceChildren(text('p', config.messages.documentUnavailable + ' ' + failureText(error)));
 				} finally {
@@ -1396,6 +1404,7 @@
 								this.readControlTimers.add(timer); downloadTimers.add(timer); invitationTimers.add(timer);
 							} catch (error) {
 								if (generation !== this.viewGeneration || version !== revision || !document.documentElement.contains(item)) { return; }
+								if (this.handlePaymentAccessError(error)) { return; }
 								control.defer(error);
 								invitation.replaceChildren(text('p', config.messages.accessUnavailable + ' ' + failureText(error)));
 							} finally {
@@ -1410,6 +1419,7 @@
 					}, this);
 				} catch (error) {
 					if (generation !== this.viewGeneration || !document.documentElement.contains(row)) { return; }
+					if (this.handlePaymentAccessError(error)) { return; }
 					control.defer(error);
 					show.hidden = false;
 					retryChats = true;
@@ -1529,6 +1539,7 @@
 				if (generation !== this.viewGeneration || !document.documentElement.contains(panel)) { return; }
 				control.defer(error);
 				current = null;
+				offset = requestedOffset;
 				total = 0;
 				if (this.handlePaymentAccessError(error, topup)) { return; }
 				result.replaceChildren(text('p', failureText(error)));
@@ -1603,14 +1614,13 @@
 			wrapper.appendChild(label); wrapper.appendChild(input); form.appendChild(wrapper);
 			inputs[field] = input; wrappers[field] = wrapper;
 		}, this);
-		var updateCountry = function (clearState) {
+		var updateCountry = function () {
 			inputs.country.value = inputs.country.value.toUpperCase();
 			wrappers.state_code.hidden = inputs.state_code.disabled = inputs.country.value !== 'US';
-			if (clearState && inputs.country.value !== 'US') { inputs.state_code.value = ''; }
 		};
-		inputs.country.addEventListener('input', function () { updateCountry(true); });
+		inputs.country.addEventListener('input', updateCountry);
 		inputs.state_code.addEventListener('input', function () { inputs.state_code.value = inputs.state_code.value.toUpperCase(); });
-		updateCountry(false);
+		updateCountry();
 		var status = text('p', config.messages.billingPrivacyNotice);
 		status.setAttribute('role', 'status');
 		var save = text('button', config.messages.saveBilling, 'wp-element-button');
@@ -1628,6 +1638,7 @@
 			var changes = {};
 			fields.forEach(function (field) {
 				var value = field === 'email' ? inputs[field].value : inputs[field].value.trim();
+				if (field === 'state_code' && inputs.country.value !== 'US' && inputs.country.value !== data.profile.country) { value = ''; }
 				value = value === '' ? null : value;
 				if (value !== data.profile[field]) { changes[field] = value; }
 			});
@@ -1708,11 +1719,11 @@
 			if (previousTopup) { recover.hidden = true; }
 			var amountField = this.inputField('balance_amount', 'text', config.messages.fundingAmount + ' (' + projectCurrency + ')', true);
 			var amount = amountField.querySelector('input');
-			amount.inputMode = 'decimal';
 			amount.maxLength = 25;
 			amount.pattern = '[0-9]+([.][0-9]{1,18})?';
 			form.appendChild(amountField);
 			var merchant = merchantChoices('balance_merchant_account_id', accounts);
+			var rejectedNetworks = new Map();
 			var currency = this.selectField('balance_pay_currency', config.messages.currency, []);
 			var unit = text('p', '', 'botsubscription-checkout__hint');
 			var network = this.selectField('balance_pay_network', config.messages.network, []);
@@ -1810,9 +1821,12 @@
 					currency.wrapper.hidden = currency.select.children.length < 2;
 					unit.hidden = currency.select.children.length !== 1;
 					unit.textContent = unit.hidden ? '' : config.messages.currency + ': ' + currency.select.value;
-					this.replaceOptions(network.select, [{ value: '', label: config.messages.selectOption }].concat((account.supported_networks || []).map(function (value) { return { value: value, label: value }; })));
+					var rejected = rejectedNetworks.get(account.id);
+					var networks = (account.supported_networks || []).filter(function (value) { return !rejected || !rejected.has(value); });
+					this.replaceOptions(network.select, [{ value: '', label: config.messages.selectOption }].concat(networks.map(function (value) { return { value: value, label: value }; })));
 					network.select.required = false;
-					network.wrapper.hidden = network.select.disabled = !(account.supported_networks || []).length;
+					network.wrapper.hidden = network.select.disabled = !networks.length;
+					if (rejected && !networks.length) { throw new Error(config.messages.reqUnavailable); }
 					status.textContent = data.email_required ? config.messages.fundingBillingNotice : '';
 					ready = true;
 					submit.disabled = methodsBusy;
@@ -1932,6 +1946,12 @@
 							methods = methods.filter(function (item) { return item.id !== candidate.payment_method_id; });
 							replaceMethods();
 						}
+						if (rejectedOptions && candidate.pay_network && error.code === 'botsubscription_checkout_network_not_supported') {
+							var rejected = rejectedNetworks.get(candidate.merchant_account_id) || new Set();
+							rejected.add(candidate.pay_network);
+							rejectedNetworks.set(candidate.merchant_account_id, rejected);
+							network.select.value = '';
+						}
 						if (rejectedMethod || rejectedOptions) { loadRequirements(); }
 						this.setState(machine.STATES.FAILED, '');
 						showIssue(this.statusNode, config.messages.checkoutIssue, error.message, error);
@@ -1951,7 +1971,8 @@
 					retryAt = Date.now() + delay;
 					status.textContent = config.messages.retryWaiting;
 					this.setState(machine.STATES.FAILED, '');
-					showIssue(this.statusNode, config.messages.checkoutIssue, methodUnavailable ? config.messages.fundingMethodLost : config.messages.fundingUncertain, error);
+					var quoteStale = error.status === 409 && error.code === 'botsubscription_checkout_quote_stale';
+					showIssue(this.statusNode, config.messages.checkoutIssue, quoteStale ? error.message : (methodUnavailable ? config.messages.fundingMethodLost : config.messages.fundingUncertain), error);
 					this.statusNode.setAttribute('tabindex', '-1');
 					this.statusNode.focus();
 					var retryTimer = window.setTimeout(function () {
@@ -2887,6 +2908,12 @@
 			var qrUrl = action.qr_code && httpsUrl(action.qr_code.image_url);
 			if (qrUrl) {
 				var image = document.createElement('img');
+				image.addEventListener('error', function () {
+					image.hidden = true;
+					if (action.qr_code.data && action.qr_code.data !== action.pay_address) {
+						cryptoValue(details, config.messages.paymentQrData, action.qr_code.data);
+					}
+				}, { once: true });
 				image.src = qrUrl;
 				image.alt = config.messages.paymentQrAlt;
 				image.loading = 'lazy';
@@ -2929,15 +2956,6 @@
 		details.appendChild(text('p', plan ? plan.name : merchantOption(account).label, 'botsubscription-checkout__plan-name'));
 		if (plan && account) { details.appendChild(text('p', merchantOption(account).label, 'botsubscription-checkout__plan-meta')); }
 		summary.appendChild(details);
-		if (plan && plan.price_formatted) {
-			var price = document.createElement('div');
-			price.className = 'botsubscription-checkout__payment-price';
-			price.appendChild(text('p', plan.price_formatted, 'botsubscription-checkout__plan-price'));
-			if (plan.currency && !String(plan.price_formatted).includes(plan.currency)) {
-				price.appendChild(text('span', plan.currency, 'botsubscription-checkout__price-unit'));
-			}
-			summary.appendChild(price);
-		}
 		return summary;
 	};
 

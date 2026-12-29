@@ -111,6 +111,10 @@ final class Scheduler {
 				$this->attempt_service->reconcile_record( $attempt );
 			} catch ( Throwable $exception ) {
 				$this->attempts->defer_failed_check( $attempt, $exception instanceof ApiException ? $exception->retry_after_seconds() : null );
+				// Both reconciliation loops use the same project credential.
+				if ( $exception instanceof ApiException && 429 === $exception->http_status() ) {
+					return;
+				}
 				$this->logger->debug(
 					'attempt_reconciliation_failed',
 					array(

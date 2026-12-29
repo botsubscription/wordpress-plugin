@@ -70,12 +70,14 @@ final class ConnectionController {
 			$result = ConnectionResult::failure( 'local', 'CREDENTIAL_DECRYPTION_FAILED' );
 		}
 
-		$settings = array_merge( $settings, $result->option_fields() );
-		$this->options->save( $settings );
 		$this->clear_secret( $api_key );
+		if ( ! $this->options->save_result( $settings, $result->option_fields() ) ) {
+			$this->redirect( 'connection_not_saved' );
+		}
 
 		if ( $result->successful() ) {
 			delete_transient( 'botsubscription_checkout_storefront' );
+			$settings = $this->options->all();
 
 			if ( '' === (string) $settings['webhook_id'] && (bool) $settings['webhook_auto_repair'] && ! $this->webhooks->uses_local_polling() ) {
 				try {
@@ -161,14 +163,18 @@ final class ConnectionController {
 			$this->redirect( 'webhook_key_unreadable' );
 		}
 
-		$settings['webhook_id']                            = '';
-		$settings['webhook_secret']                        = '';
-		$settings['webhook_auto_repair']                   = false;
-		$settings['last_webhook_registration_at']          = gmdate( 'c' );
-		$settings['last_webhook_registration_code']        = 'DISABLED_BY_ADMINISTRATOR';
-		$settings['last_webhook_registration_http_status'] = 0;
-		$settings['last_webhook_registration_request_id']  = '';
-		$this->options->save( $settings );
+		$fields = array(
+			'webhook_id'                            => '',
+			'webhook_secret'                        => '',
+			'webhook_auto_repair'                   => false,
+			'last_webhook_registration_at'          => gmdate( 'c' ),
+			'last_webhook_registration_code'        => 'DISABLED_BY_ADMINISTRATOR',
+			'last_webhook_registration_http_status' => 0,
+			'last_webhook_registration_request_id'  => '',
+		);
+		if ( ! $this->options->save_result( $settings, $fields, true ) ) {
+			$this->redirect( 'connection_not_saved' );
+		}
 		wp_clear_scheduled_hook( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
 		$this->redirect( 'webhook_removed' );
 	}

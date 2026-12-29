@@ -769,9 +769,27 @@ if ( 'verify_saved' === $operation ) {
 	$assert( ! $after_checkout['hide_coupon_field'] && 19 === $after_checkout['attempt_retention_days'] && $settings['api_key'] === $after_checkout['api_key'], 'checkout settings affected data or credentials' );
 	$options->save( $settings );
 	$_POST = array();
-	remove_filter( 'wp_redirect', $repair_redirect, -100 );
 	remove_filter( 'wp_die_handler', $repair_die );
 	remove_filter( 'pre_http_request', $repair_http, -100 );
+	$disconnect = static function ( $preempt ) use ( $options ) {
+		$options->save( array() );
+		return $preempt;
+	};
+	$options->save( $settings );
+	$assert( $options->save_result( $settings, array( 'project_id' => $settings['project_id'] ) ), 'unchanged settings remain a successful save' );
+	add_filter( 'pre_http_request', $disconnect, 9 );
+	add_filter( 'pre_http_request', $http_filter, 10, 3 );
+	$_REQUEST['_wpnonce'] = wp_create_nonce( ConnectionController::CHECK_ACTION );
+	try {
+		do_action( 'admin_post_' . ConnectionController::CHECK_ACTION );
+	} catch ( RuntimeException $exception ) {
+		$assert( AdminPage::url( 'connection', 'connection_not_saved' ) === $exception->getMessage(), 'stale validation must report the changed connection' );
+	}
+	remove_filter( 'wp_redirect', $repair_redirect, -100 );
+	remove_filter( 'pre_http_request', $disconnect, 9 );
+	remove_filter( 'pre_http_request', $http_filter, 10 );
+	$assert( ! $options->has_api_key() && '' === $options->project_id(), 'connection validation cannot restore removed credentials' );
+	$options->save( $settings );
 	unset( $_REQUEST['_wpnonce'] );
 	foreach ( $schedules as $hook => $event ) {
 		wp_clear_scheduled_hook( $hook );
@@ -815,6 +833,22 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	$settings['last_webhook_registration_at'] = gmdate( 'c', time() - PluginConfiguration::WEBHOOK_REPAIR_INTERVAL - 1 );
 	( new OptionRepository() )->save( $settings );
 	add_filter( 'pre_http_request', $http_filter, 10, 3 );
+	$refuse  = static function ( $value, $old ) {
+		return empty( $value['webhook_id'] ) ? $value : $old;
+	};
+	$deleted = 0;
+	$observe = static function ( $preempt, $request ) use ( &$deleted ) {
+		if ( 'DELETE' === $request['method'] ) {
+			++$deleted;
+		}
+		return $preempt;
+	};
+	add_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse, 10, 2 );
+	add_filter( 'pre_http_request', $observe, 9, 2 );
+	do_action( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
+	remove_filter( 'pre_update_option_' . PluginConfiguration::SETTINGS_OPTION, $refuse, 10 );
+	remove_filter( 'pre_http_request', $observe, 9 );
+	$assert( 1 === $deleted && '' === ( new OptionRepository() )->all()['webhook_id'] && false !== wp_next_scheduled( PluginConfiguration::REPAIR_WEBHOOK_HOOK ), 'failed registration storage cleans up the remote webhook and leaves repair scheduled' );
 	do_action( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
 	remove_filter( 'pre_http_request', $http_filter, 10 );
 	$repaired = ( new OptionRepository() )->all();

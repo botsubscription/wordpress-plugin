@@ -23,8 +23,8 @@ final class CouponPreviewService {
 		if ( 1 !== preg_match( '/^[A-Z0-9_-]{3,64}$/', $code ) ) {
 			throw new CheckoutException( 'The coupon code is invalid.', 'INVALID_COUPON_CODE', 422 );
 		}
-		$catalog  = $this->storefront->bootstrap( $customer->token(), $customer->customer_hash() );
-		$plan     = $this->storefront->require_plan( $catalog['plans'], $plan_id );
+		$plans    = $this->storefront->customer_plans( $customer->token(), $customer->customer_hash() );
+		$plan     = $this->storefront->require_plan( $plans, $plan_id );
 		$response = $this->client->validate_coupon(
 			array(
 				'code'     => $code,

@@ -22,7 +22,7 @@ final class LoginReadiness {
 	}
 
 	public function return_url(): string {
-		$page_id = ( new PortalPages( $this->options ) )->assigned()['checkout'];
+		$page_id = ( new PortalPages( $this->options ) )->checkout_id();
 		$url     = $page_id > 0 && 'page' === get_post_type( $page_id ) && 'publish' === get_post_status( $page_id ) ? get_permalink( $page_id ) : false;
 		return is_string( $url ) ? $url : '';
 	}

@@ -307,6 +307,19 @@ async function billingHarness(data = { enabled: true, profile: billingProfile() 
 	return h;
 }
 
+test('retyping the US country code preserves the existing state', async () => {
+	const h = await billingHarness();
+	const form = h.billingForm;
+	const country = form.querySelector('input[name="country"]');
+	for (const value of ['', 'u', 'us']) { country.value = value; country.input(); }
+	assert.equal(form.querySelector('input[name="state_code"]').value, 'CA');
+	form.querySelector('input[name="name"]').value = 'New name';
+	const pending = form.submit({ preventDefault() {} });
+	assert.deepEqual(JSON.parse(h.requests.at(-1).options.body), { changes: { name: 'New name' } });
+	h.requests.at(-1).resolve({ data: { enabled: true, profile: { ...billingProfile(), name: 'New name' } } });
+	await pending;
+});
+
 test('billing saves only changed fields with null clears and no inferred consent', async () => {
 	const h = await billingHarness();
 	const form = h.billingForm;
@@ -611,6 +624,24 @@ test('membership access handles unavailable targets, Retry-After and stale clean
 	assert.equal(h.accessResult.children.some(item => item.children.length > 0), false);
 	assert.equal(h.requests.some(request => request.path === '/balance/topup' || request.path === '/attempts'), false);
 	assert.equal(h.checkout.readControlTimers.size, 0);
+});
+
+test('expired document and chat requests return to login and close the invitation tab', async () => {
+	for (const kind of ['document', 'targets', 'invite']) {
+		const h = kind === 'document' ? await documentHarness() : await accessHarness();
+		const tab = { opener: {}, document: { body: node(), createElement: node }, close() { this.closed = true; } };
+		h.window.open = () => tab;
+		if (kind === 'document') { h.downloadButton.click(); }
+		if (kind === 'invite') {
+			h.requests[1].resolve({ data: { plan_id: id, targets: [{ target_id: id, name: 'News', kind: 'channel' }] } });
+			await new Promise(setImmediate);
+			h.accessResult.children[0].children[1].click();
+		}
+		h.requests.at(-1).reject(Object.assign(new Error('Expired'), { code: 'botsubscription_checkout_authentication_required' }));
+		await new Promise(setImmediate);
+		assert.equal(h.checkout.state, machine.STATES.UNAUTHENTICATED);
+		if (kind === 'invite') { assert.equal(tab.closed, true); }
+	}
 });
 
 test('document download requests only a temporary URL and opens nothing automatically', async () => {
@@ -1048,6 +1079,42 @@ test('switching providers during a funding read loads the last selection without
 	assert.equal(h.fundingForm.querySelector('button[type="submit"]').disabled, false);
 });
 
+test('a withdrawn network cannot remain selected after local rejection', async () => {
+	for (const remaining of [[], ['SOL']]) {
+		const requirements = { email_required: false, settlement_currencies: null };
+		const h = await fundingHarness('nowpayments', requirements, [{ id, provider: 'nowpayments', supported_networks: ['TRC20', ...remaining] }]);
+		h.fundingInput('amount').value = '25';
+		h.fundingSelect('pay_network').value = 'TRC20';
+		const submitted = h.fundingForm.submit({ preventDefault() {} });
+		h.requests.at(-1).reject(Object.assign(new Error('Unavailable'), {
+			status: 422, code: 'botsubscription_checkout_network_not_supported', optionsRejectedBeforeSubmission: true
+		}));
+		await submitted;
+		h.requests.at(-1).resolve({ data: requirements });
+		await new Promise(setImmediate);
+		assert.deepEqual(h.fundingSelect('pay_network').children.map(item => item.value), ['', ...remaining]);
+		assert.equal(h.fundingForm.querySelector('button[type="submit"]').disabled, !remaining.length);
+	}
+});
+
+test('a stale quote displays the local message and keeps the original top-up key', async () => {
+	const h = await fundingHarness();
+	const amount = h.fundingInput('amount');
+	assert.notEqual(amount.inputMode, 'decimal');
+	for (const invalid of ['1,234', '1,50']) {
+		amount.value = invalid;
+		await h.fundingForm.submit({ preventDefault() {} });
+		assert.notEqual(h.requests.at(-1).path, '/balance/topup');
+	}
+	amount.value = '1.50';
+	const pending = h.fundingForm.submit({ preventDefault() {} });
+	const key = JSON.parse(h.requests.at(-1).options.body).idempotency_key;
+	h.requests.at(-1).reject(Object.assign(new Error('Check the new amount'), { status: 409, code: 'botsubscription_checkout_quote_stale' }));
+	await pending;
+	assert.equal(h.status.children[0].children[1].textContent, 'Check the new amount');
+	assert.equal(h.storage.get('botsubscription_checkout_topup_idempotency'), key);
+});
+
 test('only a confirmed local rejection of a fresh funding option allows reloading requirements', async () => {
 	for (const scenario of ['local', 'restored', 'upstream']) {
 		const h = await fundingHarness();
@@ -1294,6 +1361,21 @@ test('funding can deliberately start a new checkout after completion without rev
 	assert.equal(h.requests[h.requests.length - 1].path, '/requirements');
 	assert.equal(h.requests.some(request => request.path === '/balance/topup'), false);
 	h.checkout.stopPolling();
+});
+
+test('refresh retries the requested page after Next fails', async () => {
+	const h = accountHarness();
+	const first = h.open('history');
+	h.requests[0].resolve(historyPage(0, 11, 10));
+	await first;
+	const next = h.pageButton('next').click();
+	h.requests[1].reject(new Error('Unavailable'));
+	await next;
+	const retry = h.refresh.click();
+	assert.deepEqual(JSON.parse(h.requests[2].options.body), { offset: 10 });
+	h.requests[2].resolve(historyPage(10, 11, 1));
+	await retry;
+	assert.equal(h.pageButton('previous').hidden, false);
 });
 
 test('account errors reject malformed responses and honor Retry-After across resources', async () => {
@@ -2160,6 +2242,16 @@ test('signed-out completion leads back to the configured login without another p
 	assert.equal(h.content.children[0].attributes['data-login-platform'], 'discord');
 });
 
+test('a failed QR image leaves selectable payment instructions', () => {
+	const h = harness();
+	h.checkout.renderAction({ type: 'crypto', qr_code: { image_url: 'https://example.org/qr', data: 'payment-text' } });
+	const panel = h.content.children[0];
+	const image = panel.children.find(child => child.src);
+	image.error();
+	assert.equal(image.hidden, true);
+	assert.equal(section(section(panel, 'instructions'), 'transfer').children[1].textContent, 'payment-text');
+});
+
 test('crypto instructions preserve exact values and remove payment details at the earlier QR deadline', async () => {
 	const h = harness();
 	h.checkout.state = machine.STATES.PENDING;
@@ -2850,7 +2942,7 @@ test('each deliberate plan submission uses a fresh key and opens the returned pr
 	h.checkout.stopPolling();
 });
 
-test('an unfinished hosted payment shows its plan, provider and price with a single way to continue', async () => {
+test('a hosted payment shows the plan and provider without implying the current list price is owed', async () => {
 	const h = harness('https://example.test/checkout?botsubscription_attempt=' + id);
 	Object.assign(h.window.BotSubscriptionCheckoutConfig.messages, {
 		actionTitle: 'Complete your payment', action_required: 'Your payment isn’t finished yet.', pending: 'Waiting for payment…',
@@ -2868,7 +2960,7 @@ test('an unfinished hosted payment shows its plan, provider and price with a sin
 	assert.equal(summary.attributes['data-provider'], 'paypal');
 	assert.equal(summary.children[0].children[0].textContent, 'Season Pass');
 	assert.equal(summary.children[0].children[1].textContent, 'PayPal');
-	assert.equal(summary.children[1].children[0].textContent, '$75.00');
+	assert.equal(summary.children.length, 1);
 	assert.equal(panel.children[1].textContent, 'Waiting for payment…');
 	assert.deepEqual(panel.children.filter(child => child.href).map(child => child.href), ['https://payments.example/order']);
 	assert.equal(panel.children[3].textContent, 'You’ll complete your payment with PayPal.');
@@ -3009,6 +3101,20 @@ test('ordinary heading anchors do not start a login callback', () => {
 	for (const assignment of ['message=', 'error=', 'exchange=', '%65rror=cancelled']) {
 		assert.equal(harness('https://example.test/checkout#' + assignment).window.location.hash, '');
 	}
+});
+
+test('a removed checkout does not bootstrap after an interrupted exchange', async () => {
+	const h = harness('https://example.test/checkout#exchange=' + 'x'.repeat(43));
+	const requests = [];
+	h.checkout.request = async path => {
+		requests.push(path);
+		if (path === '/auth/context') { return { data: { csrf_token: 'synthetic' } }; }
+		h.checkout.stopPolling();
+		throw new Error('Removed');
+	};
+	await h.checkout.start();
+	assert.deepEqual(requests, ['/auth/context', '/auth/exchange']);
+	assert.equal(h.timers.size, 0);
 });
 
 test('login sends the callback project only for scoped keys and clears the fragment', async () => {

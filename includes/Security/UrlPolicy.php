@@ -62,7 +62,7 @@ final class UrlPolicy {
 	}
 
 	public function return_url( string $attempt_id, string $result ): string {
-		$page_id = ( new PortalPages( $this->options ) )->assigned()['checkout'];
+		$page_id = ( new PortalPages( $this->options ) )->checkout_id();
 		$base    = $page_id > 0 ? get_permalink( $page_id ) : home_url( '/' );
 
 		if ( ! is_string( $base ) || '' === $base ) {

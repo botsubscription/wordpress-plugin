@@ -81,6 +81,11 @@ final class StorefrontService {
 		return $data;
 	}
 
+	/** @return list<array<string, mixed>> */
+	public function customer_plans( string $customer_token, string $customer_hash ): array {
+		return $this->catalog( $customer_token, $customer_hash )['plans'];
+	}
+
 	/**
 	 * @return list<array<string, mixed>>
 	 */

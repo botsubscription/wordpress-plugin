@@ -6,6 +6,11 @@ semantic version numbers; unreleased changes are collected under an
 
 ## 1.0.2
 
+- Keep payment recovery available after an unreadable success response and preserve recovered payments when a delayed error arrives.
+- Honor webhook retry delays, preserve settings edited during connection checks and report incomplete data removal.
+- Respect WordPress page passwords, avoid unnecessary account page lookups and preserve keyboard focus during payment checks.
+- Refresh the balance after a completed top-up and omit unconfirmed amounts from hosted payment instructions.
+
 - Verify the customer's login with BotSubscription before returning any saved payment details. Use the customer's own credentials to check payment status from the browser.
 - Stop payment recovery when the account becomes unavailable. Keep uncertain payments available for reconciliation if a retry is denied.
 - Restrict browser reads of checkout data to the site's origin and disable CORS and JSONP for the checkout REST routes.

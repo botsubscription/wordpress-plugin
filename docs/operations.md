@@ -71,6 +71,9 @@ an existing payment once every five seconds per browser session. Automatic
 checks do not restart that cooldown. Both respect upstream retry hints.
 Scheduled reconciliation reads only attempts and events of the connected
 project. Failed reads move behind older unchecked payments in the queue.
+If the service rate limits the project during a scheduled payment read,
+the batch stops. Queued notifications remain eligible for their own jobs.
+Manual checks use the customer's separate allowance.
 
 When checkout creation times out or returns an unreadable success response
 before an upstream ID is known, WordPress keeps

@@ -262,6 +262,7 @@ $settings['project_id']       = $project;
 $settings['checkout_page_id'] = (int) get_posts( array( 'post_type' => 'page' ) )[0]->ID;
 $options->save( $settings );
 $check( $readiness->checkout_ready(), 'connected key reads checkout readiness' );
+$check( true === OriginReadiness::local_status( $options ), 'local status reflects confirmed readiness' );
 $exchange = static function ( $preempt, $args, $url ) use ( $check, $host, $nonce ) {
 	$path     = '/v2/oauth/exchange';
 	$origin   = 'https://' . $host;
@@ -284,6 +285,9 @@ delete_transient( WebsiteProof::CACHE );
 $state['payment_returns_ready'] = false;
 $state['reasons']               = array( 'PAYMENT_RETURN_NOT_ALLOWED' );
 $check( ! $readiness->checkout_ready(), 'login alone cannot enable payment' );
+$check( false === OriginReadiness::local_status( $options ), 'local status reflects pending website approval' );
+delete_transient( WebsiteProof::CACHE );
+$check( null === OriginReadiness::local_status( $options ), 'missing status does not imply website approval or rejection' );
 $check( ! WebsiteProof::matches( wp_generate_uuid4(), $host ), 'proof cannot authorize another project' );
 $options->save( $original );
 $check( hash_hmac( 'sha256', $nonce, $secret ) === $proof->signature( $host, $nonce ), 'proof survives disconnect for key rotation' );

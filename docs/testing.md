@@ -360,6 +360,9 @@ The suite also simulates a failed table drop followed by a successful retry,
 a late creation error after recovery, a webhook retry deadline, a project
 switch and a stale account page form. The JavaScript tests cover focus
 during polling, corrected funding choices and balance refresh after recovery.
+It also checks registration when WordPress refuses a settings update,
+interrupted project checks, a failed payment lookup and a short webhook
+retry while the original callback is still queued.
 
 ```sh
 tests/integration/run-wordpress.sh

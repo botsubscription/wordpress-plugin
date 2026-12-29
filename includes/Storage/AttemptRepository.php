@@ -122,6 +122,9 @@ final class AttemptRepository {
 			),
 			ARRAY_A
 		);
+		if ( null === $row && '' !== (string) $wpdb->last_error ) {
+			throw new RuntimeException( 'The checkout attempt could not be read.' );
+		}
 
 		return is_array( $row ) ? $row : null;
 	}

@@ -623,6 +623,7 @@ final class AdminPage {
 			'encryption_unavailable'                   => array( 'error', __( 'The API key could not be protected on this host. No credential was saved.', 'botsubscription' ) ),
 			'connection_ok'                            => array( 'success', $this->connection_result_message( $settings ) ),
 			'connection_failed'                        => array( 'error', $this->connection_result_message( $settings ) ),
+			'connection_not_saved'                     => array( 'error', __( 'WordPress could not save the connection changes. Review the current settings before retrying.', 'botsubscription' ) ),
 			'connection_validation_failed'             => array( 'error', sprintf( '%s %s', $this->connection_result_message( $settings ), __( 'The proposed project and API key were not saved; any existing connection was kept.', 'botsubscription' ) ) ),
 			'webhook_registered'                       => array( 'success', __( 'The webhook endpoint was registered and its signing secret was protected.', 'botsubscription' ) ),
 			'webhook_exists'                           => array( 'warning', __( 'A webhook is already registered for this site.', 'botsubscription' ) ),

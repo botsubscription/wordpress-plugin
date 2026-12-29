@@ -40,12 +40,21 @@ final class PortalPages {
 		return in_array( $page_id, $this->assigned(), true );
 	}
 
+	public function checkout_id(): int {
+		$home = (int) $this->options->all()['checkout_page_id'];
+		return self::posts_page_id() === $home ? 0 : $home;
+	}
+
 	/** @return array<string, int> */
 	public function assigned(): array {
 		$options = $this->options->all();
 		$posts   = self::posts_page_id();
 		$home    = (int) $options['checkout_page_id'];
 		$ids     = array( 'checkout' => $home === $posts ? 0 : $home );
+		$pages   = array_diff( array_map( 'absint', (array) $options['account_page_ids'] ), array( 0, $posts, $home ) );
+		if ( count( $pages ) > 1 && function_exists( '_prime_post_caches' ) ) {
+			_prime_post_caches( $pages, false, false );
+		}
 		foreach ( self::sections() as $slug => $label ) {
 			$id = (int) ( $options['account_page_ids'][ $slug ] ?? 0 );
 			if ( $id > 0 && $id !== $posts && ! in_array( $id, $ids, true ) && 'page' === get_post_type( $id ) && 'trash' !== get_post_status( $id ) ) {

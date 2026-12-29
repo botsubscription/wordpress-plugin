@@ -7,6 +7,7 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
 $preview_calls  = 0;
 $preview_mode   = 'eligible';
 $preview_filter = static function ( $preempt, array $args, string $url ) use ( &$preview_calls, &$preview_mode, $http_response, $assert, $filter, $plan_id, $customer_token ) {
+	$assert( ! str_contains( $url, '/settings/environment' ), 'coupon preview does not require the merchant environment' );
 	if ( str_ends_with( (string) wp_parse_url( $url, PHP_URL_PATH ), '/coupons/validate' ) ) {
 		++$preview_calls;
 		$body = json_decode( $args['body'], true );

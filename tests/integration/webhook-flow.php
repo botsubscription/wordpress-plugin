@@ -40,7 +40,7 @@ $filter = static function ( $preempt, array $args, string $url ) use ( &$status_
 	if ( 1 === $status_calls ) {
 		return array(
 			'headers'  => array( 'retry-after' => '900' ),
-			'body'     => '{"error":{"error_code":"RATE_LIMITED"}}',
+			'body'     => '<html>Rate limited</html>',
 			'response' => array( 'code' => 429 ),
 		);
 	}
@@ -116,12 +116,35 @@ $assert( 1 === $event_count, 'duplicate event ID has one ledger row' );
 
 $events   = new \BotSubscription\Checkout\Storage\WebhookEventRepository();
 $event_id = $completed_event['id'];
-wp_clear_scheduled_hook( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $event_id ) );
 $settings = get_option( PluginConfiguration::SETTINGS_OPTION );
 update_option( PluginConfiguration::SETTINGS_OPTION, array_merge( $settings, array( 'project_id' => wp_generate_uuid4() ) ), false );
 do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $event_id );
 $assert( 0 === $status_calls && 'accepted' === $events->find( $event_id )['status'], 'a different project leaves queued events untouched' );
 update_option( PluginConfiguration::SETTINGS_OPTION, $settings, false );
+$wpdb->update(
+	Schema::attempts_table(),
+	array(
+		'status'       => 'pending',
+		'updated_at'   => '2020-01-01 00:00:00',
+		'next_poll_at' => null,
+	),
+	array( 'upstream_id' => $payment_request_id )
+);
+do_action( PluginConfiguration::RECONCILIATION_HOOK );
+$assert( 1 === $status_calls && 'accepted' === $events->find( $event_id )['status'], 'a rate-limited project stops the batch before reading the same payment for an event' );
+$status_calls = 0;
+$fail_lookup  = static function ( string $sql ): string {
+	return str_contains( $sql, 'WHERE upstream_id =' ) ? 'SELECT * FROM botsubscription_missing_test_table' : $sql;
+};
+$suppress     = $wpdb->suppress_errors();
+add_filter( 'query', $fail_lookup );
+do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $event_id );
+remove_filter( 'query', $fail_lookup );
+$wpdb->suppress_errors( $suppress );
+$failed = $events->find( $event_id );
+$assert( 'retry' === $failed['status'] && 0 === $status_calls, 'failed lookup does not discard an accepted event' );
+$assert( strtotime( $failed['next_attempt_at'] . ' UTC' ) === wp_next_scheduled( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $event_id ) ), 'a short retry replaces the original queued callback' );
+$events->update( $event_id, array( 'next_attempt_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ) );
 $before = time();
 do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $event_id );
 $retry = $events->find( $event_id );

@@ -543,9 +543,10 @@ final class Client {
 					$this->remember_preferred_origin( $origin_index );
 				}
 
+				$header_delay = $status >= 400 ? $this->retry_after( $response, array() ) : null;
 				if ( strlen( $response_body ) > PluginConfiguration::MAX_RESPONSE_BYTES ) {
 					$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, 'RESPONSE_TOO_LARGE', $elapsed_ms );
-					throw new ApiException( 'BotSubscription returned an oversized response.', 'RESPONSE_TOO_LARGE', $status, $request_id );
+					throw new ApiException( 'BotSubscription returned an oversized response.', 'RESPONSE_TOO_LARGE', $status, $request_id, $header_delay );
 				}
 
 				if ( '' === $response_body && $allow_empty_response && $status >= 200 && $status < 300 ) {
@@ -557,12 +558,12 @@ final class Client {
 					$decoded = json_decode( $response_body, true, 64, JSON_THROW_ON_ERROR );
 				} catch ( JsonException ) {
 					$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, 'MALFORMED_RESPONSE', $elapsed_ms );
-					throw new ApiException( 'BotSubscription returned malformed JSON.', 'MALFORMED_RESPONSE', $status, $request_id );
+					throw new ApiException( 'BotSubscription returned malformed JSON.', 'MALFORMED_RESPONSE', $status, $request_id, $header_delay );
 				}
 
 				if ( ! is_array( $decoded ) ) {
 					$this->traces->record( $method, $url, $request_id, $diagnostic_headers, $diagnostic_body, $status, $response_body, $response_headers, 'INVALID_RESPONSE_SHAPE', $elapsed_ms );
-					throw new ApiException( 'BotSubscription returned an unexpected response.', 'INVALID_RESPONSE_SHAPE', $status, $request_id );
+					throw new ApiException( 'BotSubscription returned an unexpected response.', 'INVALID_RESPONSE_SHAPE', $status, $request_id, $header_delay );
 				}
 
 				$upstream_request_id = $this->request_id( $decoded, $request_id );

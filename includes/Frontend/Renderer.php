@@ -126,6 +126,7 @@ final class Renderer {
 		$page = is_singular() ? get_queried_object() : null;
 
 		if ( $page instanceof WP_Post
+			&& ! post_password_required( $page )
 			&& ( null !== self::checkout_format( $page->post_content )
 				|| ( new PortalPages( $this->options ) )->is_assigned( $page->ID ) )
 		) {
@@ -222,6 +223,7 @@ final class Renderer {
 			|| $page_id <= 0
 			|| ! is_singular( 'page' )
 			|| ! ( new PortalPages( $this->options ) )->is_assigned( $page_id )
+			|| post_password_required( $page_id )
 			|| get_the_ID() !== $page_id
 			|| ! in_the_loop()
 		) {

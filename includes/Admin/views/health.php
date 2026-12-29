@@ -9,7 +9,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 $botsubscription_checkout_can_check = $has_api_key && $this->is_uuid( (string) $settings['project_id'] );
-$botsubscription_checkout_can_login = $botsubscription_checkout_can_check && ! $login_status['blocked'];
+$botsubscription_checkout_can_login = $botsubscription_checkout_can_check && ! $login_status['blocked'] ? \BotSubscription\Checkout\Auth\OriginReadiness::local_status( $this->options ) : false;
 $botsubscription_checkout_updates   = $webhook_registered
 	? __( 'BotSubscription notifies this site when a payment changes.', 'botsubscription' )
 	: __( 'This site checks payment status on a schedule.', 'botsubscription' );
@@ -46,7 +46,11 @@ $botsubscription_checkout_updates   = $webhook_registered
 				<?php esc_html_e( 'Customer sign-in', 'botsubscription' ); ?>
 				<span><?php esc_html_e( 'Discord or Telegram sign-in on the checkout page.', 'botsubscription' ); ?></span>
 			</dt>
-			<dd class="<?php echo $botsubscription_checkout_can_login ? 'is-ok' : 'is-attention'; ?>"><?php echo $botsubscription_checkout_can_login ? esc_html__( 'Enabled', 'botsubscription' ) : esc_html__( 'Unavailable', 'botsubscription' ); ?></dd>
+			<?php if ( null === $botsubscription_checkout_can_login ) : ?>
+				<dd><?php esc_html_e( 'Check website status', 'botsubscription' ); ?></dd>
+			<?php else : ?>
+				<dd class="<?php echo $botsubscription_checkout_can_login ? 'is-ok' : 'is-attention'; ?>"><?php echo $botsubscription_checkout_can_login ? esc_html__( 'Enabled', 'botsubscription' ) : esc_html__( 'Unavailable', 'botsubscription' ); ?></dd>
+			<?php endif; ?>
 		</div>
 		<div>
 			<dt>

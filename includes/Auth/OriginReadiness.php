@@ -53,22 +53,12 @@ final class OriginReadiness {
 
 	/** Sites provisioned outside website verification retain their existing return policy. */
 	public function checkout_ready(): bool {
-		$proof   = get_option( WebsiteProof::OPTION );
-		$project = $this->options->project_id();
-		if ( ! is_array( $proof ) || ( $proof['project'] ?? null ) !== $project ) {
-			return true;
-		}
-		$host = WebsiteProof::hostname( ( new LoginReadiness( $this->options ) )->return_url() );
-		if ( '' === $host || ( $proof['hostname'] ?? null ) !== $host || ApiConfiguration::base_url() !== ( $proof['api'] ?? null ) || ! isset( $proof['pending_id'] ) ) {
-			return false;
-		}
-		$binding = hash( 'sha256', $project . '|' . $host . '|' . $proof['api'] . '|' . $proof['pending_id'] );
-		$cached  = get_transient( WebsiteProof::CACHE );
-		if ( is_array( $cached ) && ( $cached['binding'] ?? '' ) === $binding ) {
-			return true === ( $cached['ready'] ?? false );
+		$known = self::local_status( $this->options, $binding, $host );
+		if ( null !== $known ) {
+			return $known;
 		}
 		try {
-			$status = $this->read( $project, null, $host );
+			$status = $this->read( $this->options->project_id(), null, $host );
 			$ready  = $status['login'] && $status['payment'];
 		} catch ( RuntimeException ) {
 			$ready = false;
@@ -79,5 +69,24 @@ final class OriginReadiness {
 		);
 		set_transient( WebsiteProof::CACHE, $value, $ready ? 60 : 15 );
 		return $ready;
+	}
+
+	/** A cache miss is inconclusive until the next storefront request checks the website. */
+	public static function local_status( OptionRepository $options, ?string &$binding = null, ?string &$host = null ): ?bool {
+		$proof   = get_option( WebsiteProof::OPTION );
+		$project = $options->project_id();
+		if ( ! is_array( $proof ) || ( $proof['project'] ?? null ) !== $project ) {
+			return true;
+		}
+		$host = WebsiteProof::hostname( ( new LoginReadiness( $options ) )->return_url() );
+		if ( '' === $host || ( $proof['hostname'] ?? null ) !== $host || ApiConfiguration::base_url() !== ( $proof['api'] ?? null ) || ! isset( $proof['pending_id'] ) ) {
+			return false;
+		}
+		$binding = hash( 'sha256', $project . '|' . $host . '|' . $proof['api'] . '|' . $proof['pending_id'] );
+		$cached  = get_transient( WebsiteProof::CACHE );
+		if ( is_array( $cached ) && ( $cached['binding'] ?? '' ) === $binding ) {
+			return true === ( $cached['ready'] ?? false );
+		}
+		return null;
 	}
 }

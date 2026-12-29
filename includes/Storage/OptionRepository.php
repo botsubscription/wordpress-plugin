@@ -33,8 +33,8 @@ final class OptionRepository {
 	/**
 	 * @param array<string, mixed> $settings Settings to persist.
 	 */
-	public function save( array $settings ): void {
-		update_option(
+	public function save( array $settings ): bool {
+		return update_option(
 			PluginConfiguration::SETTINGS_OPTION,
 			array_merge( $this->defaults(), $settings ),
 			false
@@ -59,8 +59,9 @@ final class OptionRepository {
 				return false;
 			}
 		}
-		$this->save( array_replace( $current, $fields ) );
-		return true;
+		$next = array_replace( $current, $fields );
+		// WordPress also returns false when the value is unchanged.
+		return $next === $current || $this->save( $next );
 	}
 
 	public function project_id(): string {

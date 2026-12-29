@@ -109,6 +109,8 @@ final class EventProcessor {
 			)
 		);
 
+		// Reconciliation can run before the queued callback. WordPress suppresses identical events within ten minutes.
+		wp_clear_scheduled_hook( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $event_id ) );
 		wp_schedule_single_event(
 			$next,
 			PluginConfiguration::PROCESS_WEBHOOK_HOOK,

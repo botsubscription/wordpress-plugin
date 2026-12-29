@@ -105,14 +105,34 @@ $renderer = new \BotSubscription\Checkout\Frontend\Renderer( new \BotSubscriptio
 $renderer->clean_payment_return();
 $renderer->enqueue_page_style();
 $renderer->append_to_selected_page( 'News' );
+$portal = new \BotSubscription\Checkout\Frontend\PortalPages( new \BotSubscription\Checkout\Storage\OptionRepository() );
+if ( $page_id !== $portal->checkout_id() ) {
+	WP_CLI::error( 'Checkout lookup returned the wrong page.' );
+}
 foreach ( $assignments as $assignment ) {
 	if ( false !== wp_cache_get( $assignment, 'posts' ) ) {
 		WP_CLI::error( 'Unrelated content loaded account pages.' );
 	}
+}
+global $wpdb;
+$before = $wpdb->num_queries;
+$loaded = $portal->assigned();
+if ( $wpdb->num_queries > $before + 1 || array_diff_assoc( $assignments, $loaded ) ) {
+	WP_CLI::error( 'Assigned account pages should load together.' );
+}
+foreach ( $assignments as $assignment ) {
 	wp_delete_post( $assignment, true );
 }
 wp_delete_post( $unrelated, true );
 update_option( PluginConfiguration::SETTINGS_OPTION, $settings, false );
+$GLOBALS['wp_query']->query( array( 'page_id' => $page_id ) );
+the_post();
+add_filter( 'post_password_required', '__return_true' );
+$locked = $renderer->append_to_selected_page( 'Password form' );
+remove_filter( 'post_password_required', '__return_true' );
+if ( 'Password form' !== $locked || ! str_contains( $renderer->append_to_selected_page( 'Page' ), '[botsubscription_checkout]' ) ) {
+	WP_CLI::error( 'Only unlocked pages may append the checkout.' );
+}
 add_filter( 'should_load_separate_core_block_assets', '__return_false', PHP_INT_MAX );
 add_filter( 'should_load_block_assets_on_demand', '__return_false', PHP_INT_MAX );
 $style_pages = array(
