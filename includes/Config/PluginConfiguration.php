@@ -38,4 +38,7 @@ final class PluginConfiguration {
 	public const AUTH_RATE_WINDOW            = 60;
 	public const REQUEST_PAYLOAD_TTL_SECONDS = 540;
 	public const WEBHOOK_REPAIR_INTERVAL     = 900;
+
+	public const COMPLETED_RECOVERY_TTL_SECONDS      = 180;
+	public const COMPLETED_RECOVERY_TRANSIENT_PREFIX = 'botsubscription_checkout_completed_recovery_';
 }

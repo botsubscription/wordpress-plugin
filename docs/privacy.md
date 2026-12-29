@@ -15,6 +15,10 @@ The signed-in menu uses the session display name or username when provided.
 The name and balance stay in the current view. WordPress does not save them
 in the customer session table. After a confirmed purchase, a timestamp in
 tab storage lets Memberships show a one-time notice for up to one minute.
+When a payment response is lost after a confirmed conflict recovery, WordPress
+temporarily links the two local checkout UUIDs on the server for up to three
+minutes. This link contains no payment details or credentials and is not sent
+to the browser.
 
 For checkout, WordPress sends BotSubscription the selected plan and merchant
 account, currency and any applicable coupon or network choice. The checkout

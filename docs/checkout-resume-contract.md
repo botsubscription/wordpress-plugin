@@ -43,6 +43,15 @@ result or reporting that the submission is still in progress.
 HTTP 202 with `data.waiting` means the result is not yet available. Lookup
 never starts a payment, calls the provider or triggers reconciliation.
 
+When a fresh plan submission is rejected because an earlier request is already
+in progress, and a customer-authenticated status read confirms that earlier
+request is completed, WordPress keeps a server-side link between the two local
+attempt UUIDs for three minutes. A matching retry or lookup returns the
+confirmed attempt and opens Memberships. The link is checked against the
+project, plan, customer, browser session, request type and record retention
+window. If it is absent or does not match, WordPress returns the existing
+conflict guidance so the buyer can check the payment or Memberships.
+
 Recovery is limited to the submitting view. After an interrupted response,
 the browser checks at most 12 times within 100 seconds, respecting server
 backoff. Normal status polling resumes once an upstream ID is known.

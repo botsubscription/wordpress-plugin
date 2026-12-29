@@ -1009,7 +1009,7 @@ final class PublicController {
 	private function message( string $code ): string {
 		return match ( $code ) {
 			'DUPLICATE_ACTIVE_MEMBERSHIP', 'DUPLICATE_ACTIVE_SUBSCRIPTION' => __( 'You already have access to this plan. Open your membership to see your chats or choose a different plan.', 'botsubscription' ),
-			'PURCHASE_IN_PROGRESS' => __( 'You already started a payment for this plan. Finish that payment, or choose another plan.', 'botsubscription' ),
+			'PURCHASE_IN_PROGRESS' => __( 'A payment for this plan may already have completed. Check your payment or Memberships before trying again.', 'botsubscription' ),
 			'RENEWAL_IN_PROGRESS' => __( 'A renewal payment is being retried. Check your membership before trying to pay again.', 'botsubscription' ),
 			'INVALID_CHAT_IDENTIFIER', 'CHAT_TARGET_UNAVAILABLE', 'INVALID_CHAT_RESPONSE' => __( 'Chat access could not be verified. Refresh Memberships and try again.', 'botsubscription' ),
 			'BILLING_NOT_AVAILABLE' => __( 'Billing details are not available on this site.', 'botsubscription' ),

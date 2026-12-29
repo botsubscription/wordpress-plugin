@@ -71,6 +71,8 @@ $botsubscription_checkout_uninstall_site = static function () use ( &$botsubscri
 		'_transient_timeout_botsubscription_checkout_rate_',
 		'_transient_botsubscription_checkout_storefront_',
 		'_transient_timeout_botsubscription_checkout_storefront_',
+		'_transient_botsubscription_checkout_completed_recovery_',
+		'_transient_timeout_botsubscription_checkout_completed_recovery_',
 	);
 	foreach ( $prefixes as $prefix ) {
 		$cursor = 0;

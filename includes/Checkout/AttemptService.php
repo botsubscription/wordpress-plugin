@@ -52,6 +52,18 @@ final class AttemptService {
 		$this->assert_owner( $record, $session_hash, $customer->customer_hash() );
 		$this->assert_replay( $record, $input, $type );
 
+		$completed = $this->recover_completed_purchase( $record );
+		if ( null !== $completed ) {
+			return $completed;
+		}
+		if ( Status::FAILED === $record['status'] && 'PURCHASE_IN_PROGRESS' === $record['last_error_code'] ) {
+			throw new CheckoutException(
+				'The earlier payment could not be verified. Check your payment or Memberships before trying again.',
+				'PURCHASE_IN_PROGRESS',
+				409
+			);
+		}
+
 		// Status polling may replay an unresolved creation. Wait for the original writer instead.
 		if ( empty( $record['upstream_id'] ) && ! Status::is_terminal( $record['status'] ) ) {
 			return null;
@@ -70,6 +82,10 @@ final class AttemptService {
 		if ( null !== $existing ) {
 			$this->assert_owner( $existing, $session_hash, $customer->customer_hash() );
 			$this->assert_replay( $existing, $input );
+			$completed = $this->recover_completed_purchase( $existing );
+			if ( null !== $completed ) {
+				return $completed;
+			}
 			if ( Status::FAILED === $existing['status'] && in_array( $existing['last_error_code'], array( 'DUPLICATE_ACTIVE_SUBSCRIPTION', 'DUPLICATE_ACTIVE_MEMBERSHIP', 'PURCHASE_IN_PROGRESS', 'RENEWAL_IN_PROGRESS' ), true ) ) {
 				$conflict = new CheckoutException(
 					'The existing plan or payment needs attention.',
@@ -194,6 +210,7 @@ final class AttemptService {
 		}
 
 		if ( Status::COMPLETED === $prior['status'] ) {
+			$this->remember_completed_purchase( $record, $prior );
 			return $this->public_view( $prior );
 		}
 		if ( Status::is_terminal( $prior['status'] ) || 'MANUAL_RECONCILIATION_REQUIRED' === $prior['last_error_code']
@@ -211,6 +228,10 @@ final class AttemptService {
 			}
 			$view = $this->apply_response( $prior, $response, array( 'provider' => '' ) );
 			if ( Status::COMPLETED === $view['status'] ) {
+				$confirmed = $this->attempts->find( $prior['attempt_id'] );
+				if ( null !== $confirmed && Status::COMPLETED === $confirmed['status'] ) {
+					$this->remember_completed_purchase( $record, $confirmed );
+				}
 				return $view;
 			}
 			if ( 'pending' !== $resource['status'] || Status::ACTION_REQUIRED !== $view['status'] ) {
@@ -883,6 +904,67 @@ final class AttemptService {
 		}
 		$prior = $this->attempts->find_latest_active( $record['session_hash'], $record['customer_hash'], $this->options->project_id(), 'plan', $record['plan_id'] );
 		return null === $prior ? '' : $prior['attempt_id'];
+	}
+
+	/**
+	 * @param array<string, mixed> $record Rejected or submitting checkout.
+	 * @param array<string, mixed> $prior  Confirmed completed checkout.
+	 */
+	private function remember_completed_purchase( array $record, array $prior ): void {
+		if ( ! $this->completed_purchase_matches( $record, $prior ) ) {
+			return;
+		}
+
+		set_transient(
+			PluginConfiguration::COMPLETED_RECOVERY_TRANSIENT_PREFIX . (string) $record['attempt_id'],
+			array(
+				'attempt_id'           => (string) $record['attempt_id'],
+				'completed_attempt_id' => (string) $prior['attempt_id'],
+			),
+			PluginConfiguration::COMPLETED_RECOVERY_TTL_SECONDS
+		);
+	}
+
+	/** @param array<string, mixed> $record Rejected checkout. */
+	private function recover_completed_purchase( array $record ): ?array {
+		$link = get_transient( PluginConfiguration::COMPLETED_RECOVERY_TRANSIENT_PREFIX . (string) $record['attempt_id'] );
+		if ( ! is_array( $link )
+			|| (string) ( $link['attempt_id'] ?? '' ) !== (string) $record['attempt_id']
+			|| ! wp_is_uuid( (string) ( $link['completed_attempt_id'] ?? '' ) ) ) {
+			return null;
+		}
+
+		$prior = $this->attempts->find( (string) $link['completed_attempt_id'] );
+		if ( null === $prior || ! $this->completed_purchase_matches( $record, $prior ) ) {
+			return null;
+		}
+
+		return $this->public_view( $prior );
+	}
+
+	/**
+	 * @param array<string, mixed> $record Rejected checkout.
+	 * @param array<string, mixed> $prior  Confirmed checkout.
+	 */
+	private function completed_purchase_matches( array $record, array $prior ): bool {
+		return 'plan' === (string) ( $record['request_type'] ?? '' )
+			&& empty( $record['replaces_attempt_id'] )
+			&& empty( $record['upstream_id'] )
+			&& Status::COMPLETED === (string) ( $prior['status'] ?? '' )
+			&& ! empty( $prior['upstream_id'] )
+			&& (string) $record['project_id'] === (string) $prior['project_id']
+			&& (string) $record['plan_id'] === (string) $prior['plan_id']
+			&& (string) $record['session_hash'] === (string) $prior['session_hash']
+			&& (string) $record['customer_hash'] === (string) $prior['customer_hash']
+			&& $this->attempt_is_unexpired( $record )
+			&& $this->attempt_is_unexpired( $prior );
+	}
+
+	/** @param array<string, mixed> $record Checkout record. */
+	private function attempt_is_unexpired( array $record ): bool {
+		$expires_at = strtotime( (string) ( $record['expires_at'] ?? '' ) . ' UTC' );
+
+		return false !== $expires_at && $expires_at > time();
 	}
 
 	/**

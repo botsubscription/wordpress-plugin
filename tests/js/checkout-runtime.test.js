@@ -3406,13 +3406,31 @@ test('checkout conflicts release the rejected key and link to the relevant page'
 		assert.equal(h.storage.size, 0);
 		const issue = section(h.status, 'issue');
 		if (code === 'purchase_in_progress') {
-			assert.equal(issue.children.length, 2);
+			assert.equal(issue.children[2].href, 'https://example.test/checkout?bs_page=memberships');
 		} else {
 			assert.equal(issue.children[0].textContent, 'Membership already active');
 			assert.equal(issue.children[2].href, 'https://example.test/checkout?bs_page=memberships');
 		}
 		assert.equal(submit.disabled, false);
 	}
+});
+
+test('an unverified interrupted purchase points to Memberships without retrying payment', async () => {
+	const h = harness();
+	h.checkout.state = machine.STATES.READY;
+	h.context.FormData = class { entries() { return []; } };
+	const submit = node();
+	const form = { elements: [submit], reportValidity: () => true, querySelector: () => submit };
+	const paths = [];
+	h.checkout.request = async path => {
+		paths.push(path);
+		if (paths.length === 1) { throw Object.assign(new Error('Timeout'), { status: 504 }); }
+		throw Object.assign(new Error('Could not verify'), { status: 409, code: 'botsubscription_checkout_purchase_in_progress' });
+	};
+	await h.checkout.submit({ preventDefault() {}, currentTarget: form });
+	assert.deepEqual(paths, ['/attempts', '/attempts/lookup']);
+	assert.equal(section(h.status, 'issue').children[2].href, 'https://example.test/checkout?bs_page=memberships');
+	assert.equal(h.storage.size, 0);
 });
 
 test('unrecognized hosted methods retain their payment action and unrelated page tokens are untouched', () => {

@@ -10,23 +10,24 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
 $prior_id  = $uncertain_data['attempt_id'];
 $prior_row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE attempt_id = %s', Schema::attempts_table(), $prior_id ), ARRAY_A );
 $cases     = array(
-	'cancelled'   => 'create read cancel create',
-	'blocked'     => 'create read cancel create',
-	'completed'   => 'create read',
-	'captured'    => 'create read cancel read',
-	'authorized'  => 'create read',
-	'withdrawn'   => 'create read',
-	'concurrent'  => 'create read',
-	'refused'     => 'create read cancel read',
-	'timeout'     => 'create read cancel',
-	'wrong_id'    => 'create read cancel',
-	'wrong_plan'  => 'create read',
-	'unknown'     => 'create read',
-	'crypto'      => 'create read',
-	'other_buyer' => 'create',
-	'no_conflict' => 'create',
-	'other_error' => 'create',
-	'disabled'    => 'create read',
+	'cancelled'         => 'create read cancel create',
+	'blocked'           => 'create read cancel create',
+	'completed'         => 'create read',
+	'completed_mapping' => 'create read',
+	'captured'          => 'create read cancel read',
+	'authorized'        => 'create read',
+	'withdrawn'         => 'create read',
+	'concurrent'        => 'create read',
+	'refused'           => 'create read cancel read',
+	'timeout'           => 'create read cancel',
+	'wrong_id'          => 'create read cancel',
+	'wrong_plan'        => 'create read',
+	'unknown'           => 'create read',
+	'crypto'            => 'create read',
+	'other_buyer'       => 'create',
+	'no_conflict'       => 'create',
+	'other_error'       => 'create',
+	'disabled'          => 'create read',
 );
 remove_filter( 'pre_http_request', $filter, 10 );
 foreach ( $cases as $scenario => $sequence ) {
@@ -90,7 +91,7 @@ foreach ( $cases as $scenario => $sequence ) {
 				);
 			}
 			$status = in_array( $scenario, array( 'authorized', 'unknown' ), true ) ? $scenario : 'pending';
-			if ( 'completed' === $scenario || ( 'captured' === $scenario && in_array( 'cancel', $operations, true ) ) ) {
+			if ( in_array( $scenario, array( 'completed', 'completed_mapping' ), true ) || ( 'captured' === $scenario && in_array( 'cancel', $operations, true ) ) ) {
 				$status = 'completed';
 			}
 			return $response(
@@ -129,8 +130,43 @@ foreach ( $cases as $scenario => $sequence ) {
 	$attempt = rest_do_request( $order );
 	$assert( implode( ' ', $operations ) === $sequence, 'bounded purchase recovery for ' . $scenario . ': ' . implode( ' ', $operations ) );
 	$view = $attempt->get_data()['data'] ?? array();
-	if ( in_array( $scenario, array( 'completed', 'captured', 'concurrent' ), true ) ) {
+	if ( in_array( $scenario, array( 'completed', 'completed_mapping', 'captured', 'concurrent' ), true ) ) {
 		$assert( 'completed' === $view['status'] && $view['attempt_id'] === $prior_id, 'a completed order takes precedence over another purchase' );
+		if ( 'completed_mapping' === $scenario ) {
+			$failed_row = $wpdb->get_row(
+				$wpdb->prepare( 'SELECT * FROM %i WHERE idempotency_key = %s', Schema::attempts_table(), $order_key ),
+				ARRAY_A
+			);
+			$assert( is_array( $failed_row ) && 'failed' === $failed_row['status'] && 'PURCHASE_IN_PROGRESS' === $failed_row['last_error_code'], 'the rejected checkout remains an explicit conflict record' );
+
+			$lookup = new WP_REST_Request( 'POST', '/botsubscription-checkout/v1/attempts/lookup' );
+			$lookup->set_header( 'content-type', 'application/json' );
+			$lookup->set_header( 'origin', home_url( '/' ) );
+			$lookup->set_header( 'x-botsubscription-csrf', (string) $bootstrap_data['csrf_token'] );
+			$lookup->set_body( $order->get_body() );
+			$recovered = rest_do_request( $lookup );
+			$assert( 200 === $recovered->get_status() && ( $recovered->get_data()['data']['attempt_id'] ?? null ) === $prior_id && 'completed' === ( $recovered->get_data()['data']['status'] ?? null ), 'the three-minute server link recovers the confirmed payment' );
+			$replayed = rest_do_request( $order );
+			$assert( 201 === $replayed->get_status() && ( $replayed->get_data()['data']['attempt_id'] ?? null ) === $prior_id && 'completed' === ( $replayed->get_data()['data']['status'] ?? null ), 'replaying the rejected key recovers the same confirmed payment' );
+
+			delete_transient( \BotSubscription\Checkout\Config\PluginConfiguration::COMPLETED_RECOVERY_TRANSIENT_PREFIX . $failed_row['attempt_id'] );
+			$unverified = rest_do_request( $lookup );
+			$assert( 409 === $unverified->get_status() && 'botsubscription_checkout_purchase_in_progress' === $unverified->get_data()['code'], 'an evicted recovery link returns neutral payment guidance' );
+
+			$wpdb->update( Schema::attempts_table(), array( 'replaces_attempt_id' => $prior_id ), array( 'attempt_id' => $failed_row['attempt_id'] ) );
+			set_transient(
+				\BotSubscription\Checkout\Config\PluginConfiguration::COMPLETED_RECOVERY_TRANSIENT_PREFIX . $failed_row['attempt_id'],
+				array(
+					'attempt_id'           => $failed_row['attempt_id'],
+					'completed_attempt_id' => $prior_id,
+				),
+				\BotSubscription\Checkout\Config\PluginConfiguration::COMPLETED_RECOVERY_TTL_SECONDS
+			);
+			$mismatched = rest_do_request( $lookup );
+			$assert( 409 === $mismatched->get_status(), 'a replacement record cannot use a completed recovery link' );
+			$wpdb->update( Schema::attempts_table(), array( 'replaces_attempt_id' => null ), array( 'attempt_id' => $failed_row['attempt_id'] ) );
+			delete_transient( \BotSubscription\Checkout\Config\PluginConfiguration::COMPLETED_RECOVERY_TRANSIENT_PREFIX . $failed_row['attempt_id'] );
+		}
 	} elseif ( in_array( $scenario, array( 'cancelled', 'no_conflict' ), true ) ) {
 		$assert( 201 === $attempt->get_status() && $view['attempt_id'] !== $prior_id && 'paypal' === $view['action']['provider'], 'the new checkout uses the selected provider' );
 		$again = rest_do_request( $order );

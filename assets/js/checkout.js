@@ -2603,6 +2603,7 @@
 						throw failure;
 					}
 					if (machine.isAccountUnavailable(failure.code)) { throw failure; }
+					if (path === '/attempts' && failure.status === 409 && failure.code === 'botsubscription_checkout_purchase_in_progress') { throw failure; }
 					if (failure.status >= 400 && failure.status < 500 && failure.status !== 429 && failure.status !== 408) { break; }
 					retry = failure.retryAfter || 0;
 				}
@@ -2730,6 +2731,8 @@
 						statusUrl.searchParams.set('botsubscription_attempt', error.attemptId);
 						statusLink.href = statusUrl.href;
 						action = statusLink;
+					} else {
+						action = pageLink('memberships', config.messages.openMemberships);
 					}
 				} else if (body.payment_method_id && error.code !== 'botsubscription_checkout_invalid_coupon_code'
 					&& error.code !== 'botsubscription_checkout_coupon_not_applicable') {
