@@ -103,12 +103,14 @@ final class Scheduler {
 		}
 
 		// Records of a previously connected project cannot be read with the current credentials.
-		$project_id = $this->options->project_id();
+		$settings   = $this->options->all();
+		$project_id = (string) $settings['project_id'];
 
 		foreach ( $this->attempts->due_for_reconciliation( $project_id, 50 ) as $attempt ) {
 			try {
 				$this->attempt_service->reconcile_record( $attempt );
 			} catch ( Throwable $exception ) {
+				$this->attempts->defer_failed_check( $attempt, $exception instanceof ApiException ? $exception->retry_after_seconds() : null );
 				$this->logger->debug(
 					'attempt_reconciliation_failed',
 					array(
@@ -123,8 +125,6 @@ final class Scheduler {
 			$this->event_processor->process( (string) $event['event_id'] );
 		}
 
-		$settings                           = $this->options->all();
-		$settings['last_reconciliation_at'] = gmdate( 'Y-m-d H:i:s' );
-		$this->options->save( $settings );
+		$this->options->save_result( $settings, array( 'last_reconciliation_at' => gmdate( 'Y-m-d H:i:s' ) ) );
 	}
 }

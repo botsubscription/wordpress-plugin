@@ -6,7 +6,8 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 	exit;
 }
 
-$botsubscription_checkout_uninstall_site = static function (): void {
+$botsubscription_checkout_drop_failed    = false;
+$botsubscription_checkout_uninstall_site = static function () use ( &$botsubscription_checkout_drop_failed ): void {
 	// Plugin folders on the same site share settings, schedules and tables.
 	foreach ( (array) get_option( 'active_plugins', array() ) as $plugin ) {
 		if ( WP_UNINSTALL_PLUGIN !== $plugin && 'botsubscription.php' === basename( $plugin ) ) {
@@ -37,12 +38,19 @@ $botsubscription_checkout_uninstall_site = static function (): void {
 
 	global $wpdb;
 
+	$failed = false;
 	foreach ( array( 'botsubscription_checkout_attempts', 'botsubscription_checkout_events', 'botsubscription_checkout_customer_sessions' ) as $table ) {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange -- Only the site's own tables are dropped after opt-in deletion.
-		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $wpdb->prefix . $table ) );
+		$dropped = $wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $wpdb->prefix . $table ) );
+		$failed  = $failed || false === $dropped;
 	}
 
-	delete_option( $option_name );
+	if ( $failed ) {
+		$botsubscription_checkout_drop_failed = true;
+		update_option( $option_name, array( 'delete_on_uninstall' => true ), false );
+	} else {
+		delete_option( $option_name );
+	}
 	delete_option( 'botsubscription_checkout_api_diagnostics' );
 	delete_option( 'botsubscription_checkout_origin_proof' );
 	delete_option( 'botsubscription_checkout_origin_lock' );
@@ -85,27 +93,30 @@ $botsubscription_checkout_uninstall_site = static function (): void {
 
 if ( ! is_multisite() ) {
 	$botsubscription_checkout_uninstall_site();
-	return;
+} else {
+	$botsubscription_checkout_offset = 0;
+	do {
+		$botsubscription_checkout_sites = get_sites(
+			array(
+				'fields'  => 'ids',
+				'number'  => 100,
+				'offset'  => $botsubscription_checkout_offset,
+				'orderby' => 'id',
+				'order'   => 'ASC',
+			)
+		);
+		foreach ( $botsubscription_checkout_sites as $botsubscription_checkout_site_id ) {
+			switch_to_blog( (int) $botsubscription_checkout_site_id );
+			try {
+				$botsubscription_checkout_uninstall_site();
+			} finally {
+				restore_current_blog();
+			}
+		}
+		$botsubscription_checkout_offset += count( $botsubscription_checkout_sites );
+	} while ( 100 === count( $botsubscription_checkout_sites ) );
 }
 
-$botsubscription_checkout_offset = 0;
-do {
-	$botsubscription_checkout_sites = get_sites(
-		array(
-			'fields'  => 'ids',
-			'number'  => 100,
-			'offset'  => $botsubscription_checkout_offset,
-			'orderby' => 'id',
-			'order'   => 'ASC',
-		)
-	);
-	foreach ( $botsubscription_checkout_sites as $botsubscription_checkout_site_id ) {
-		switch_to_blog( (int) $botsubscription_checkout_site_id );
-		try {
-			$botsubscription_checkout_uninstall_site();
-		} finally {
-			restore_current_blog();
-		}
-	}
-	$botsubscription_checkout_offset += count( $botsubscription_checkout_sites );
-} while ( 100 === count( $botsubscription_checkout_sites ) );
+if ( $botsubscription_checkout_drop_failed ) {
+	wp_die( esc_html__( 'WordPress could not remove all BotSubscription tables. Ask your host to allow table deletion, then retry deleting the plugin.', 'botsubscription' ) );
+}

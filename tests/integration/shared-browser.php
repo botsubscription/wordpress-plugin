@@ -118,6 +118,20 @@ $shared_due = $shared_attempts->due_for_reconciliation( $project_id, 50 );
 $assert( in_array( $topup_attempt, array_column( $shared_due, 'attempt_id' ), true ), 'an earlier project cannot crowd out current payment checks' );
 $assert( array( $project_id ) === array_values( array_unique( array_column( $shared_due, 'project_id' ) ) ), 'scheduled checks read only the connected project' );
 $assert( array() === $shared_attempts->due_for_reconciliation( '', 50 ), 'a disconnected site checks no payments' );
+$wpdb->update( Schema::attempts_table(), array( 'project_id' => $project_id ), array( 'project_id' => $other_project ) );
+$oldest = $shared_attempts->due_for_reconciliation( $project_id, 50 );
+$assert( 50 === count( $oldest ) && ! in_array( $topup_attempt, array_column( $oldest, 'attempt_id' ), true ), 'the first batch is full' );
+foreach ( $oldest as $failed ) {
+	$shared_attempts->defer_failed_check( $failed, 900 );
+}
+$assert( in_array( $topup_attempt, array_column( $shared_attempts->due_for_reconciliation( $project_id ), 'attempt_id' ), true ), 'failed checks yield to the next due payment' );
+$retry_row = $shared_attempts->find( $failed['attempt_id'] );
+$assert( strtotime( $retry_row['next_poll_at'] . ' UTC' ) > time() + 890 && $retry_row['status'] === $failed['status'], 'failed checks preserve status and honor the service delay' );
+$shared_attempts->defer_failed_check( $failed, 60 );
+$assert( $retry_row === $shared_attempts->find( $failed['attempt_id'] ), 'a stale check cannot overwrite a newer deadline' );
+foreach ( $oldest as $failed ) {
+	$wpdb->delete( Schema::attempts_table(), array( 'attempt_id' => $failed['attempt_id'] ) );
+}
 $wpdb->delete( Schema::attempts_table(), array( 'project_id' => $other_project ) );
 
 $overdue_id = wp_generate_uuid4();

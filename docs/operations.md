@@ -70,9 +70,10 @@ wait until its next read. **Check payment status** can request a fresh read of
 an existing payment once every five seconds per browser session. Automatic
 checks do not restart that cooldown. Both respect upstream retry hints.
 Scheduled reconciliation reads only attempts and events of the connected
-project.
+project. Failed reads move behind older unchecked payments in the queue.
 
-When checkout creation times out before an upstream ID is known, WordPress keeps
+When checkout creation times out or returns an unreadable success response
+before an upstream ID is known, WordPress keeps
 the exact request encrypted and replays it with the same idempotency key. After
 nine minutes, automated replay stops. The next checkout recovery or WP-Cron run
 deletes the encrypted request and flags the attempt for manual reconciliation.
@@ -101,6 +102,9 @@ HTTP acknowledgement. Duplicate event IDs with the same payload hash receive a
 successful duplicate response; the same ID with different bytes is rejected.
 Terminal payment events trigger an authoritative payment-request read, so a
 late or out-of-order event cannot downgrade a completed attempt.
+Retries respect the service's requested delay up to one hour. If the site
+changes projects, pending events wait for the original project to reconnect
+and remain subject to normal retention.
 
 ## Retention and uninstall
 
@@ -127,6 +131,9 @@ removal is recoverable. Enabling **Delete plugin settings and operational
 records when the plugin is uninstalled** also removes the attempts, webhook
 events, and encrypted customer-session tables, settings, schema version, and
 short-lived plugin transients during the next uninstall.
+If WordPress cannot drop a table, the plugin reports the failure and keeps
+the deletion preference for a retry. Ask your host to allow table deletion
+before retrying. Other sites on the network still follow their own settings.
 Scheduled retention runs only while the plugin is active. Records preserved by
 a default uninstall do not age out until the plugin is reinstalled and its
 cleanup runs; enable deletion before uninstall when continued preservation is

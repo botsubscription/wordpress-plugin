@@ -37,6 +37,13 @@ $filter = static function ( $preempt, array $args, string $url ) use ( &$status_
 	}
 
 	++$status_calls;
+	if ( 1 === $status_calls ) {
+		return array(
+			'headers'  => array( 'retry-after' => '900' ),
+			'body'     => '{"error":{"error_code":"RATE_LIMITED"}}',
+			'response' => array( 'code' => 429 ),
+		);
+	}
 	$assert( 'Bearer synthetic-project-api-key-for-integration-tests' === ( $args['headers']['Authorization'] ?? '' ), 'webhook reconciliation uses project authorization' );
 
 	return array(
@@ -107,6 +114,22 @@ $event_count = (int) $wpdb->get_var(
 );
 $assert( 1 === $event_count, 'duplicate event ID has one ledger row' );
 
+$events   = new \BotSubscription\Checkout\Storage\WebhookEventRepository();
+$event_id = $completed_event['id'];
+wp_clear_scheduled_hook( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $event_id ) );
+$settings = get_option( PluginConfiguration::SETTINGS_OPTION );
+update_option( PluginConfiguration::SETTINGS_OPTION, array_merge( $settings, array( 'project_id' => wp_generate_uuid4() ) ), false );
+do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $event_id );
+$assert( 0 === $status_calls && 'accepted' === $events->find( $event_id )['status'], 'a different project leaves queued events untouched' );
+update_option( PluginConfiguration::SETTINGS_OPTION, $settings, false );
+$before = time();
+do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $event_id );
+$retry = $events->find( $event_id );
+$next  = strtotime( $retry['next_attempt_at'] . ' UTC' );
+$assert( $next >= $before + 900 && wp_next_scheduled( PluginConfiguration::PROCESS_WEBHOOK_HOOK, array( $event_id ) ) === $next, 'webhook retry respects the upstream delay' );
+do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $event_id );
+$assert( 1 === $status_calls && $retry === $events->find( $event_id ), 'early callback leaves the retry budget intact' );
+$events->update( $event_id, array( 'next_attempt_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ) );
 do_action( PluginConfiguration::PROCESS_WEBHOOK_HOOK, $completed_event['id'] );
 $processed = $wpdb->get_row(
 	$wpdb->prepare( 'SELECT * FROM %i WHERE event_id = %s', Schema::events_table(), $completed_event['id'] ),

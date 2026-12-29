@@ -201,6 +201,11 @@ before an attempt is recorded. A new submission can release its key and
 offer a different method on HTTP 422 with that flag and the invalid-method
 code. A restored key or an uncertain retry keeps its original payment details.
 
+The same rule applies to `data.options_rejected_before_submission` for a
+local currency or network rejection. Only a fresh submission with HTTP 422,
+that flag and the matching currency or network error can release its key
+and reload the available options. An upstream rejection alone is insufficient.
+
 ## Remaining implementation and acceptance gates
 
 - Verify balance-transactions against a synthetic live project.

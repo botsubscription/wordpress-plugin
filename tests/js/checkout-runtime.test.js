@@ -20,6 +20,7 @@ function node(tag) {
 		replaceChildren(...children) { this.children = children; },
 		getAttribute(key) { return this.attributes[key]; },
 		setAttribute(key, value) { this.attributes[key] = value; },
+		removeAttribute(key) { delete this.attributes[key]; if (key === 'for') { this.htmlFor = ''; } },
 		addEventListener(event, callback) { this[event] = callback; },
 		click() { this.clicked = true; },
 		focus() { this.focused = true; }
@@ -735,6 +736,27 @@ test('an unfinished top-up is independent of membership checkout and a cancel re
 	back.checkout.stopPolling();
 });
 
+test('completed top-up recovery refreshes the amount and badge or leaves only confirmation and retry', async () => {
+	for (const failed of [false, true]) {
+		const h = formHarness([{ id, provider: 'paypal' }], false, 'balance', true);
+		h.window.BotSubscriptionCheckoutConfig.messages.balanceCompleted = 'Funds added';
+		h.checkout.bootstrapData.active_topup_attempt_id = id;
+		h.requests[0].resolve({ data: { balance: '0', currency: 'USD' } });
+		await new Promise(setImmediate);
+		h.requests[1].resolve({ data: { attempt_id: id, request_type: 'balance', status: 'completed', poll_after: null } });
+		await new Promise(setImmediate);
+		assert.deepEqual(h.requests.map(r => r.path), ['/account/balance', '/attempts/' + id, '/account/balance']);
+		if (failed) { h.requests[2].reject(new Error('Unavailable')); }
+		else { h.requests[2].resolve({ data: { balance: '25', currency: 'USD' } }); }
+		await h.ready;
+		const result = section(section(h.content, 'account'), 'account-result');
+		assert.ok(result.children.some(c => c.textContent === 'Funds added'));
+		assert.equal(h.checkout.balanceBadge.textContent, failed ? '' : '25 USD');
+		assert.equal(result.querySelector('strong')?.textContent, failed ? undefined : '25 USD');
+		assert.equal(h.checkout.bootstrapData.active_topup_attempt_id, null);
+	}
+});
+
 test('top-up review keeps the previous order accessible and requires an explicit new hosted submission', async () => {
 	for (const stale of [false, true]) {
 		const h = formHarness([{ id, provider: 'paypal' }], false, 'balance', true);
@@ -803,6 +825,23 @@ test('checkout and funding label sandbox options and allow full network settleme
 	assert.equal(funding[0].children[1].checked, true);
 	assert.equal(shop.form.querySelector('select[name="pay_currency"]').value, 'USDTARBITRUM');
 	assert.equal(h.fundingSelect('pay_currency').value, 'USDTARBITRUM');
+});
+
+test('a short currency list labels the group without making the caption select its first option', () => {
+	const h = formHarness();
+	const select = h.context.document.createElement('select');
+	const wrapper = h.context.document.createElement('div');
+	wrapper.firstElementChild = node('label');
+	Object.assign(select, { parentNode: wrapper, id: 'currency', name: 'pay_currency' });
+	h.context.Event = class {};
+	select.dispatchEvent = () => {};
+	h.checkout.replaceOptions(select, ['USD', 'EUR'].map(value => ({ value, label: value })));
+	const list = select.picker.children.at(-1);
+	list.children[1].click();
+	assert.equal(wrapper.firstElementChild.htmlFor, '');
+	assert.equal(list.attributes['aria-labelledby'], wrapper.firstElementChild.id);
+	assert.equal(select.value, 'EUR');
+	assert.equal(list.children[0].textContent, 'USD');
 });
 
 test('a currency search resets the choice and keeps a single keyboard stop in matching results', () => {
@@ -1007,6 +1046,23 @@ test('switching providers during a funding read loads the last selection without
 	await new Promise(setImmediate);
 	assert.equal(h.fundingSelect('pay_currency').value, 'BTC');
 	assert.equal(h.fundingForm.querySelector('button[type="submit"]').disabled, false);
+});
+
+test('only a confirmed local rejection of a fresh funding option allows reloading requirements', async () => {
+	for (const scenario of ['local', 'restored', 'upstream']) {
+		const h = await fundingHarness();
+		const key = 'botsubscription_checkout_topup_idempotency';
+		if (scenario === 'restored') { h.storage.set(key, id); }
+		h.fundingInput('amount').value = '20';
+		const submitted = h.fundingForm.submit({ preventDefault() {} });
+		h.requests.at(-1).reject(Object.assign(new Error('Choose a currency'), {
+			code: 'botsubscription_checkout_currency_not_supported', status: 422, optionsRejectedBeforeSubmission: scenario !== 'upstream'
+		}));
+		await submitted;
+		assert.equal(h.storage.has(key), scenario !== 'local');
+		assert.equal(h.fundingInput('amount').disabled, scenario !== 'local');
+		assert.equal(h.requests.at(-1).path, scenario === 'local' ? '/requirements' : '/balance/topup');
+	}
 });
 
 test('only a fresh top-up rejected locally can release a saved payment method', async () => {
@@ -2304,7 +2360,7 @@ test('manual checks respect backoff on stale WordPress reads and rate limits', a
 });
 
 test('a crypto poll after ten minutes does not renew the manual button cooldown', async () => {
-	const h = harness();
+	const h = harness('https://example.test/checkout?botsubscription_attempt=' + id);
 	let now = Date.now();
 	h.context.Date = class extends Date { static now() { return now; } };
 	h.checkout.bootstrapData = { polling_timeout_seconds: 600 };
@@ -2794,7 +2850,7 @@ test('each deliberate plan submission uses a fresh key and opens the returned pr
 	h.checkout.stopPolling();
 });
 
-test('an unfinished hosted payment shows its plan, provider and price with a single way to continue', () => {
+test('an unfinished hosted payment shows its plan, provider and price with a single way to continue', async () => {
 	const h = harness('https://example.test/checkout?botsubscription_attempt=' + id);
 	Object.assign(h.window.BotSubscriptionCheckoutConfig.messages, {
 		actionTitle: 'Complete your payment', action_required: 'Your payment isn’t finished yet.', pending: 'Waiting for payment…',
@@ -2817,6 +2873,11 @@ test('an unfinished hosted payment shows its plan, provider and price with a sin
 	assert.deepEqual(panel.children.filter(child => child.href).map(child => child.href), ['https://payments.example/order']);
 	assert.equal(panel.children[3].textContent, 'You’ll complete your payment with PayPal.');
 	const link = panel.children[2];
+	link.focus();
+	h.checkout.request = async () => ({ data: { ...h.checkout.attempt } });
+	await h.checkout.refreshAttempt(id);
+	assert.equal(panel.children[2], link);
+	assert.equal(link.focused, true);
 	assert.equal(link.attributes['aria-busy'], undefined);
 	const before = new Set(h.timers.keys());
 	link.click();
@@ -2825,6 +2886,9 @@ test('an unfinished hosted payment shows its plan, provider and price with a sin
 	assert.equal(fallback.length, 1);
 	h.timers.get(fallback[0])();
 	assert.equal(link.attributes['aria-busy'], 'false');
+	h.checkout.request = async () => ({ data: { ...h.checkout.attempt, action: { ...h.checkout.attempt.action, url: 'https://payments.example/new' } } });
+	await h.checkout.refreshAttempt(id);
+	assert.equal(panel.children[2].href, 'https://payments.example/new');
 	h.checkout.attempt = { ...h.checkout.attempt, status: 'pending', action: { type: 'none' } };
 	h.checkout.renderAttempt();
 	assert.equal(panel.attributes['data-payment-action'], '');
@@ -2916,6 +2980,16 @@ test('upstream failure preserves safe reference and delays manual retry', async 
 	assert.equal(h.timers.size, 1);
 	Array.from(h.timers.values())[0]();
 	assert.equal(retry.disabled, false);
+});
+
+test('wrapped checkout rejections recover a valid HTTP error status only on successful transport', async () => {
+	for (const [status, wrapped, expected] of [[200, 422, 422], [200, 503, 503], [502, 422, 502], [200, '422', 200], [200, 600, 200]]) {
+		const h = harness();
+		h.context.fetch = async () => ({ ok: status === 200, status, json: async () => ({
+			code: 'botsubscription_checkout_refused', data: { status: wrapped, hosted_plan_rejected: true }
+		}) });
+		await assert.rejects(h.checkout.request('/attempts'), error => error.status === expected && error.hostedPlanRejected);
+	}
 });
 
 test('an error envelope under HTTP 200 is not treated as successful bootstrap data', async () => {

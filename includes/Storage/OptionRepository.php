@@ -41,6 +41,28 @@ final class OptionRepository {
 		);
 	}
 
+	/**
+	 * A long-running request can outlive a settings change in another WordPress process.
+	 *
+	 * @param array<string, mixed> $before Settings when the operation began.
+	 * @param array<string, mixed> $fields Only the fields owned by this operation.
+	 */
+	public function save_result( array $before, array $fields, bool $match_webhook = false ): bool {
+		wp_cache_delete( PluginConfiguration::SETTINGS_OPTION, 'options' );
+		$current = $this->all();
+		$guards  = array( 'project_id', 'api_key' );
+		if ( $match_webhook ) {
+			$guards = array_merge( $guards, array( 'webhook_id', 'webhook_secret', 'webhook_auto_repair' ) );
+		}
+		foreach ( $guards as $key ) {
+			if ( $before[ $key ] !== $current[ $key ] ) {
+				return false;
+			}
+		}
+		$this->save( array_replace( $current, $fields ) );
+		return true;
+	}
+
 	public function project_id(): string {
 		return (string) $this->all()['project_id'];
 	}

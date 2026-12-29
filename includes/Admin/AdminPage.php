@@ -353,6 +353,7 @@ final class AdminPage {
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::PAGES_ACTION ); ?>">
 			<?php wp_nonce_field( self::PAGES_ACTION ); ?>
+			<input type="hidden" name="page_snapshot" value="<?php echo esc_attr( hash( 'sha256', (string) wp_json_encode( $ids ) ) ); ?>">
 			<table class="form-table" role="presentation">
 				<?php foreach ( PortalPages::sections() as $slug => $label ) : ?>
 					<tr>
@@ -397,6 +398,10 @@ final class AdminPage {
 		$publish  = isset( $_POST['publish_missing'] );
 		if ( ! isset( $portal->permalinks()['checkout'] ) || ( $publish && ! current_user_can( 'publish_pages' ) ) ) {
 			$this->redirect( 'invalid_page', 'pages' );
+		}
+		$snapshot = isset( $_POST['page_snapshot'] ) ? sanitize_text_field( wp_unslash( $_POST['page_snapshot'] ) ) : '';
+		if ( hash( 'sha256', (string) wp_json_encode( $portal->assigned() ) ) !== $snapshot ) {
+			$this->redirect( 'account_pages_changed', 'pages' );
 		}
 		$ids = $settings['account_page_ids'];
 		foreach ( PortalPages::sections() as $slug => $label ) {
@@ -635,6 +640,7 @@ final class AdminPage {
 			'schedules_restored'                       => array( 'success', __( 'Missing local schedules were restored. Existing tasks were preserved; execution still needs to be verified.', 'botsubscription' ) ),
 			'schedules_restore_failed'                 => array( 'error', __( 'One or more local schedules could not be restored. Ask your host to check WordPress cron and retry.', 'botsubscription' ) ),
 			'account_pages_saved'                      => array( 'success', __( 'Account pages saved. Share the published links from the checkout page settings.', 'botsubscription' ) ),
+			'account_pages_changed'                    => array( 'warning', __( 'Page assignments changed while this form was open. Review the current selections and try again.', 'botsubscription' ) ),
 			'invalid_account_pages'                    => array( 'error', __( 'Choose a different editable page for each account section.', 'botsubscription' ) ),
 			'account_pages_failed'                     => array( 'error', __( 'Some pages could not be published. Review the saved assignments before trying again.', 'botsubscription' ) ),
 			'checkout_page_created'                    => array( 'success', __( 'A draft checkout page was created and selected. Review it before publishing.', 'botsubscription' ) ),

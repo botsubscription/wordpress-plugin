@@ -526,11 +526,13 @@
 			if (!response.ok || isError) {
 				var error = new Error(errorMessage(payload));
 				error.code = payload && payload.code ? payload.code : 'request_failed';
-				error.status = response.status;
+				error.status = response.ok && isError && Number.isInteger(payload.data.status) && payload.data.status <= 599
+					? payload.data.status : response.status;
 				error.retryAfter = payload && payload.data ? payload.data.retry_after_seconds : null;
 				error.requestId = payload && payload.data && validAttemptId(payload.data.request_id) ? payload.data.request_id : null;
 				error.attemptId = payload && payload.data && validAttemptId(payload.data.attempt_id) ? payload.data.attempt_id : null;
 				error.methodRejectedBeforeSubmission = !!(payload && payload.data && payload.data.method_rejected_before_submission === true);
+				error.optionsRejectedBeforeSubmission = !!(payload && payload.data && payload.data.options_rejected_before_submission === true);
 				error.hostedPlanRejected = !!(payload && payload.data && payload.data.hosted_plan_rejected === true);
 				throw error;
 			}
@@ -1429,6 +1431,7 @@
 		var load = async function (kind, requestedOffset) {
 			if (!control.begin()) { return; }
 			var firstChat;
+			var balanceAmount;
 			downloadTimers.forEach(function (timer) { window.clearTimeout(timer); this.readControlTimers.delete(timer); }, this);
 			downloadTimers.clear();
 			buttons.splice(1);
@@ -1474,7 +1477,8 @@
 					} else if (kind === 'balance') {
 						this.updateMenuBalance(data);
 						entry.appendChild(text('span', config.messages.availableBalance));
-						entry.appendChild(text('strong', row));
+						balanceAmount = text('strong', row);
+						entry.appendChild(balanceAmount);
 						entry.appendChild(pageLink('balance-activity'));
 					}
 					if (kind === 'documents') { appendDownload(entry, data.items[index]); }
@@ -1506,7 +1510,18 @@
 							return;
 						}
 						this.bootstrapData.active_topup_attempt_id = null;
-						result.appendChild(text('p', prior.data.status === 'completed' ? config.messages.balanceCompleted : this.messageForAttempt(machine.fromAttempt(prior.data))));
+						var completedTopup = prior.data.status === 'completed';
+						result.appendChild(text('p', completedTopup ? config.messages.balanceCompleted : this.messageForAttempt(machine.fromAttempt(prior.data))));
+						if (completedTopup) {
+							this.balanceLabel = '';
+							if (this.balanceBadge) { this.balanceBadge.textContent = ''; }
+							balanceAmount.textContent = config.messages.accountLoading;
+							var updated = await this.request('/account/balance', { method: 'POST', body: '{}' });
+							if (generation !== this.viewGeneration || !document.documentElement.contains(panel)) { return; }
+							data = updated.data;
+							this.updateMenuBalance(data);
+							balanceAmount.textContent = this.balanceLabel;
+						}
 					}
 					this.renderBalanceFunding(result, data.currency, control);
 				}
@@ -1517,6 +1532,7 @@
 				total = 0;
 				if (this.handlePaymentAccessError(error, topup)) { return; }
 				result.replaceChildren(text('p', failureText(error)));
+				if (completedTopup) { result.appendChild(text('p', config.messages.balanceCompleted)); }
 				if (kind === 'billing' || kind === 'balance') { result.appendChild(refresh); }
 			} finally {
 				if (generation === this.viewGeneration) {
@@ -1902,8 +1918,10 @@
 					var methodUnavailable = candidate.payment_method_id && error.status === 422
 						&& error.code === 'botsubscription_checkout_payment_method_invalid' && error.methodRejectedBeforeSubmission === true;
 					var rejectedMethod = freshSubmission && methodUnavailable;
-					if (rejectedMethod || rejectedConfiguration(error) || error.code === 'botsubscription_checkout_invalid_topup_amount' || error.code === 'botsubscription_checkout_invalid_save_consent') {
-						if (rejectedMethod || rejectedConfiguration(error)) { storageRemove(TOPUP_IDEMPOTENCY_KEY); }
+					var rejectedOptions = freshSubmission && error.status === 422 && error.optionsRejectedBeforeSubmission === true
+						&& (error.code === 'botsubscription_checkout_currency_not_supported' || error.code === 'botsubscription_checkout_network_not_supported');
+					if (rejectedMethod || rejectedOptions || rejectedConfiguration(error) || error.code === 'botsubscription_checkout_invalid_topup_amount' || error.code === 'botsubscription_checkout_invalid_save_consent') {
+						if (rejectedMethod || rejectedOptions || rejectedConfiguration(error)) { storageRemove(TOPUP_IDEMPOTENCY_KEY); }
 						frozenBody = null;
 						[amount, merchant.field, method.select, loadMethods, retry, submit].forEach(function (input) { input.disabled = false; });
 						consent.disabled = consentField.hidden;
@@ -1913,8 +1931,8 @@
 						if (rejectedMethod) {
 							methods = methods.filter(function (item) { return item.id !== candidate.payment_method_id; });
 							replaceMethods();
-							loadRequirements();
 						}
+						if (rejectedMethod || rejectedOptions) { loadRequirements(); }
 						this.setState(machine.STATES.FAILED, '');
 						showIssue(this.statusNode, config.messages.checkoutIssue, error.message, error);
 						this.statusNode.setAttribute('tabindex', '-1');
@@ -2428,8 +2446,10 @@
 			});
 			picker.append(selected, filter, empty);
 		} else {
-			choices[0].id = select.id + '-first';
-			wrapper.firstElementChild.htmlFor = choices[0].id;
+			var caption = wrapper.firstElementChild;
+			caption.removeAttribute('for');
+			caption.id = select.id + '-caption';
+			list.setAttribute('aria-labelledby', caption.id);
 		}
 		sync();
 		picker.appendChild(list);
@@ -2999,13 +3019,18 @@
 			if (manual) { this.nextRefreshAt = Date.now() + 5000; }
 			if (data.stale) { this.nextRefreshAt = Math.max(this.nextRefreshAt, Date.now() + (data.poll_after || 5) * 1000); }
 			this.refreshInFlight = false;
-			// Leave a buyer's QR code and text selection intact across unchanged reads.
-			var sameTransfer = this.attempt && this.attempt.attempt_id === attemptId && !paymentReturn
+			// Preserve keyboard focus and text selection while the payment instructions are unchanged.
+			var sameAction = this.attempt && this.attempt.attempt_id === attemptId
+				&& !(paymentReturn && paymentReturn.attempt === attemptId && paymentReturn.cancelled)
 				&& this.state === machine.STATES.ACTION_REQUIRED && data.status === 'action_required'
-				&& data.action && data.action.type === 'crypto' && data.poll_after !== null
+				&& data.action && (data.action.type === 'crypto' || data.action.type === 'redirect') && data.poll_after !== null
+				&& data.request_type === this.attempt.request_type && data.plan_id === this.attempt.plan_id
+				&& data.merchant_account_id === this.attempt.merchant_account_id && data.stale === this.attempt.stale
+				&& data.can_restart_topup === this.attempt.can_restart_topup
+				&& JSON.stringify(data.replacement) === JSON.stringify(this.attempt.replacement)
 				&& JSON.stringify(data.action) === JSON.stringify(this.attempt.action);
 			this.attempt = data;
-			if (sameTransfer) {
+			if (sameAction) {
 				this.statusNode.textContent = config.messages.action_required;
 				this.schedulePoll(data.poll_after);
 				this.renderStatusRefresh();

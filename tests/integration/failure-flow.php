@@ -251,6 +251,41 @@ $filter = static function (
 		$key  = (string) ( $args['headers']['Idempotency-Key'] ?? '' );
 		$body = (string) ( $args['body'] ?? '' );
 
+		if ( 'unreadable' === $mode ) {
+			$first_body     = $body;
+			$first_key      = $key;
+			$broken         = $response( 201, array() );
+			$broken['body'] = '{"data":';
+			return $broken;
+		}
+		if ( 'recovered' === $mode ) {
+			$assert( $key === $first_key && $body === $first_body, 'recovery after unreadable success keeps the key and body' );
+			return $response(
+				201,
+				array(
+					'data' => array(
+						'payment_request_id' => wp_generate_uuid4(),
+						'provider'           => 'paypal',
+						'status'             => 'pending',
+						'payment_url'        => 'https://www.sandbox.paypal.com/checkoutnow',
+					),
+				)
+			);
+		}
+		if ( 'late_error' === $mode ) {
+			global $wpdb;
+			$wpdb->update(
+				Schema::attempts_table(),
+				array(
+					'upstream_id'     => wp_generate_uuid4(),
+					'status'          => 'pending',
+					'request_payload' => null,
+				),
+				array( 'idempotency_key' => $key )
+			);
+			return $response( 422, array( 'error' => array( 'error_code' => 'BAD_REQUEST' ) ) );
+		}
+
 		if ( 'active_membership' === $mode ) {
 			return $response(
 				409,
@@ -708,6 +743,17 @@ foreach ( array( 1, 2 ) as $run ) {
 	}
 }
 $assert( $before + 1 === $create_calls, 'replaying the active membership result never resubmits the purchase' );
+
+$mode   = 'unreadable';
+$broken = rest_do_request( $invalid_upstream_request( wp_generate_uuid4() ) )->get_data()['data'];
+$assert( 'pending' === $broken['status'] && $broken['stale'], 'a truncated success retains payment recovery' );
+$wpdb->update( Schema::attempts_table(), array( 'next_poll_at' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ), array( 'attempt_id' => $broken['attempt_id'] ) );
+$mode     = 'recovered';
+$resolved = rest_do_request( new WP_REST_Request( 'GET', '/botsubscription-checkout/v1/attempts/' . $broken['attempt_id'] ) )->get_data()['data'];
+$assert( 'action_required' === $resolved['status'] && 'redirect' === $resolved['action']['type'], 'same-key recovery restores the hosted action' );
+$mode = 'late_error';
+$late = rest_do_request( $invalid_upstream_request( wp_generate_uuid4() ) );
+$assert( 201 === $late->get_status() && 'pending' === $late->get_data()['data']['status'], 'a late refusal cannot override a recovered payment' );
 
 remove_filter( 'pre_http_request', $filter, 10 );
 

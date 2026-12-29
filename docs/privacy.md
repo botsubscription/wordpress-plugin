@@ -137,6 +137,10 @@ bodies are removed. The ring is overwritten as requests occur and is cleared
 when credentials are removed. The default uninstall policy preserves it; the
 opt-in deletion policy removes it.
 
+If a database permission prevents table deletion, records in the affected
+table remain until deletion succeeds. The plugin clears saved credentials
+and retains the deletion preference so an administrator can retry.
+
 When an administrator explicitly consents to **Report diagnostics to
 BotSubscription**, WordPress sends a redacted configuration snapshot, the
 administration-page URL, browser user agent, and up to five recent redacted

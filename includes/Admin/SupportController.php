@@ -84,6 +84,7 @@ final class SupportController {
 			: '';
 
 		$response = null;
+		$fields   = array();
 
 		try {
 			$response = $this->client->create_report(
@@ -114,12 +115,12 @@ final class SupportController {
 				$report_id = substr( sanitize_text_field( $id_value ), 0, 128 );
 			}
 
-			$settings['last_support_report_at']          = gmdate( 'c' );
-			$settings['last_support_report_code']        = 'OK';
-			$settings['last_support_report_http_status'] = $response->status();
-			$settings['last_support_report_request_id']  = $response->request_id();
-			$settings['last_support_report_id']          = $report_id;
-			$this->options->save( $settings );
+			$fields['last_support_report_at']          = gmdate( 'c' );
+			$fields['last_support_report_code']        = 'OK';
+			$fields['last_support_report_http_status'] = $response->status();
+			$fields['last_support_report_request_id']  = $response->request_id();
+			$fields['last_support_report_id']          = $report_id;
+			$this->options->save_result( $settings, $fields );
 			$this->logger->debug(
 				'support_report_submitted',
 				array(
@@ -130,28 +131,28 @@ final class SupportController {
 			);
 			$this->redirect( 'support_report_sent' );
 		} catch ( ApiException $exception ) {
-			$settings['last_support_report_at']          = gmdate( 'c' );
-			$settings['last_support_report_code']        = '' !== $exception->diagnostic_code() ? $exception->diagnostic_code() : $exception->error_code();
-			$settings['last_support_report_http_status'] = $exception->http_status();
-			$settings['last_support_report_request_id']  = $exception->request_id();
-			$settings['last_support_report_id']          = '';
-			$this->options->save( $settings );
+			$fields['last_support_report_at']          = gmdate( 'c' );
+			$fields['last_support_report_code']        = '' !== $exception->diagnostic_code() ? $exception->diagnostic_code() : $exception->error_code();
+			$fields['last_support_report_http_status'] = $exception->http_status();
+			$fields['last_support_report_request_id']  = $exception->request_id();
+			$fields['last_support_report_id']          = '';
+			$this->options->save_result( $settings, $fields );
 			$this->logger->debug(
 				'support_report_failed',
 				array(
-					'error_code'  => $settings['last_support_report_code'],
+					'error_code'  => $fields['last_support_report_code'],
 					'http_status' => $exception->http_status(),
 					'request_id'  => $exception->request_id(),
 				)
 			);
 			$this->redirect( 'support_report_failed' );
 		} catch ( RuntimeException $exception ) {
-			$settings['last_support_report_at']          = gmdate( 'c' );
-			$settings['last_support_report_code']        = 'INVALID_REPORT_RESPONSE';
-			$settings['last_support_report_http_status'] = $response instanceof ApiResponse ? $response->status() : 0;
-			$settings['last_support_report_request_id']  = $response instanceof ApiResponse ? $response->request_id() : '';
-			$settings['last_support_report_id']          = '';
-			$this->options->save( $settings );
+			$fields['last_support_report_at']          = gmdate( 'c' );
+			$fields['last_support_report_code']        = 'INVALID_REPORT_RESPONSE';
+			$fields['last_support_report_http_status'] = $response instanceof ApiResponse ? $response->status() : 0;
+			$fields['last_support_report_request_id']  = $response instanceof ApiResponse ? $response->request_id() : '';
+			$fields['last_support_report_id']          = '';
+			$this->options->save_result( $settings, $fields );
 			$this->logger->debug( 'support_report_failed', array( 'error_type' => get_class( $exception ) ) );
 			$this->redirect( 'support_report_failed' );
 		}

@@ -153,6 +153,8 @@ $response = rest_do_request( $topup_request( wp_generate_uuid4(), array( 'paymen
 $assert( 422 === $response->get_status() && 1 === count( $topup_calls ), 'a saved method absent from the customer list cannot fund a top-up' );
 $assert( true === ( $response->get_data()['data']['method_rejected_before_submission'] ?? null ), 'a locally rejected saved method must be distinguishable from a submitted payment' );
 $assert( ! isset( $response->get_data()['data']['hosted_plan_rejected'] ), 'a rejected top-up cannot release a plan attempt' );
+$response = rest_do_request( $topup_request( wp_generate_uuid4(), array( 'pay_network' => 'UNSUPPORTED' ) ) );
+$assert( 422 === $response->get_status() && true === ( $response->get_data()['data']['options_rejected_before_submission'] ?? null ) && 1 === count( $topup_calls ), 'an unavailable network is rejected before top-up submission' );
 foreach ( array( 1.5, '-1', '0', '10000.000000000000000001', '1.1234567890123456789', '1e2', array() ) as $invalid_amount ) {
 	$response = rest_do_request( $topup_request( wp_generate_uuid4(), array( 'amount' => $invalid_amount ) ) );
 	$assert( 422 === $response->get_status() && 1 === count( $topup_calls ), 'invalid top-up decimal amounts cannot reach payment creation' );

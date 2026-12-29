@@ -38,6 +38,9 @@ final class Renderer {
 		}
 
 		// Remove provider parameters before the theme and analytics can read them.
+		if ( ! filter_has_var( INPUT_GET, 'botsubscription_method_return' ) && ! filter_has_var( INPUT_GET, 'botsubscription_attempt' ) ) {
+			return;
+		}
 		$method = filter_input( INPUT_GET, 'botsubscription_method_return', FILTER_SANITIZE_ENCODED );
 		$ids    = ( new PortalPages( $this->options ) )->assigned();
 		if ( in_array( $method, array( 'success', 'cancelled' ), true )
@@ -124,7 +127,7 @@ final class Renderer {
 
 		if ( $page instanceof WP_Post
 			&& ( null !== self::checkout_format( $page->post_content )
-				|| in_array( $page->ID, ( new PortalPages( $this->options ) )->assigned(), true ) )
+				|| ( new PortalPages( $this->options ) )->is_assigned( $page->ID ) )
 		) {
 			wp_enqueue_style( self::STYLE_HANDLE );
 		}
@@ -173,7 +176,8 @@ final class Renderer {
 				return 'block';
 			}
 			if ( str_contains( $source, '[botsubscription_checkout' ) ) {
-				preg_match_all( '/' . get_shortcode_regex( array( 'botsubscription_checkout' ) ) . '/', $source, $matches, PREG_SET_ORDER );
+				$visible = str_contains( $source, '<!--' ) ? preg_replace( '/<!--.*?(?:-->|$)/s', ' ', $source ) : $source;
+				preg_match_all( '/' . get_shortcode_regex( array( 'botsubscription_checkout' ) ) . '/', $visible ?? $source, $matches, PREG_SET_ORDER );
 				foreach ( $matches as $match ) {
 					// WordPress displays a shortcode with both escape brackets as literal text.
 					if ( '[' !== $match[1] || ']' !== $match[6] ) {
@@ -217,7 +221,7 @@ final class Renderer {
 			|| doing_filter( 'get_the_excerpt' )
 			|| $page_id <= 0
 			|| ! is_singular( 'page' )
-			|| ! in_array( $page_id, ( new PortalPages( $this->options ) )->assigned(), true )
+			|| ! ( new PortalPages( $this->options ) )->is_assigned( $page_id )
 			|| get_the_ID() !== $page_id
 			|| ! in_the_loop()
 		) {

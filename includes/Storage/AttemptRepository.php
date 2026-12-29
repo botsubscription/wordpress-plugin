@@ -170,7 +170,7 @@ final class AttemptRepository {
 	/**
 	 * @param array<string, int|string|null> $fields Fields to update.
 	 */
-	public function update( string $attempt_id, array $fields ): void {
+	public function update( string $attempt_id, array $fields, bool $unresolved_only = false ): void {
 		global $wpdb;
 
 		if ( isset( $fields['status'] ) && is_string( $fields['status'] ) && Status::is_terminal( $fields['status'] ) ) {
@@ -209,7 +209,7 @@ final class AttemptRepository {
 		}
 
 		if ( array_key_exists( 'status', $data ) ) {
-			$this->update_status( $attempt_id, $data, $formats );
+			$this->update_status( $attempt_id, $data, $formats, $unresolved_only );
 			return;
 		}
 
@@ -231,7 +231,7 @@ final class AttemptRepository {
 	 * @param array<string, int|string|null> $data Validated update fields.
 	 * @param list<string>                   $formats Database formats.
 	 */
-	private function update_status( string $attempt_id, array $data, array $formats ): void {
+	private function update_status( string $attempt_id, array $data, array $formats, bool $unresolved_only ): void {
 		global $wpdb;
 
 		for ( $retry = 0; $retry < 3; ++$retry ) {
@@ -240,16 +240,21 @@ final class AttemptRepository {
 				return;
 			}
 
+			$where = array(
+				'attempt_id' => $attempt_id,
+				'status'     => $current['status'],
+			);
+			// A late creation error must never replace a recovered payment, even if its status is still pending.
+			if ( $unresolved_only ) {
+				$where['upstream_id'] = null;
+			}
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Compare and update the status atomically across concurrent workers.
 			$updated = $wpdb->update(
 				Schema::attempts_table(),
 				$data,
-				array(
-					'attempt_id' => $attempt_id,
-					'status'     => $current['status'],
-				),
+				$where,
 				$formats,
-				array( '%s', '%s' )
+				'%s'
 			);
 			if ( false === $updated ) {
 				throw new RuntimeException( 'The checkout attempt could not be updated.' );
@@ -293,6 +298,26 @@ final class AttemptRepository {
 		}
 
 		return (int) $updated;
+	}
+
+	/** @param array<string, mixed> $record Snapshot selected by the scheduler. */
+	public function defer_failed_check( array $record, ?int $retry_after ): void {
+		global $wpdb;
+
+		// Move failed checks behind untouched rows without delaying interactive reads unless the service requested it.
+		$now    = time();
+		$fields = array( 'updated_at' => gmdate( 'Y-m-d H:i:s', $now ) );
+		if ( null !== $retry_after && $retry_after > 0 ) {
+			$fields['next_poll_at'] = gmdate( 'Y-m-d H:i:s', $now + min( HOUR_IN_SECONDS, $retry_after ) );
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Only defer an attempt that did not advance during the API call.
+		$wpdb->update(
+			Schema::attempts_table(),
+			$fields,
+			array_intersect_key( $record, array_flip( array( 'attempt_id', 'status', 'upstream_id', 'updated_at', 'next_poll_at', 'last_error_code' ) ) ),
+			'%s',
+			'%s'
+		);
 	}
 
 	/**

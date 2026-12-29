@@ -78,6 +78,41 @@ if ( ! $styled_page instanceof WP_Post ) {
 update_option( 'botsubscription_checkout_test_styled_page_id', $styled_page_id, false );
 
 // Classic themes load the front-end styles of every registered block on every page.
+$unrelated   = wp_insert_post(
+	array(
+		'post_type'   => 'page',
+		'post_status' => 'publish',
+		'post_title'  => 'News',
+	)
+);
+$assignments = array();
+foreach ( \BotSubscription\Checkout\Frontend\PortalPages::sections() as $slug => $label ) {
+	$assignments[ $slug ] = wp_insert_post(
+		array(
+			'post_type'   => 'page',
+			'post_status' => 'publish',
+			'post_title'  => $label,
+		)
+	);
+}
+update_option( PluginConfiguration::SETTINGS_OPTION, array_merge( $settings, array( 'account_page_ids' => $assignments ) ), false );
+$GLOBALS['wp_query']->query( array( 'page_id' => $unrelated ) );
+the_post();
+foreach ( $assignments as $assignment ) {
+	clean_post_cache( $assignment );
+}
+$renderer = new \BotSubscription\Checkout\Frontend\Renderer( new \BotSubscription\Checkout\Storage\OptionRepository() );
+$renderer->clean_payment_return();
+$renderer->enqueue_page_style();
+$renderer->append_to_selected_page( 'News' );
+foreach ( $assignments as $assignment ) {
+	if ( false !== wp_cache_get( $assignment, 'posts' ) ) {
+		WP_CLI::error( 'Unrelated content loaded account pages.' );
+	}
+	wp_delete_post( $assignment, true );
+}
+wp_delete_post( $unrelated, true );
+update_option( PluginConfiguration::SETTINGS_OPTION, $settings, false );
 add_filter( 'should_load_separate_core_block_assets', '__return_false', PHP_INT_MAX );
 add_filter( 'should_load_block_assets_on_demand', '__return_false', PHP_INT_MAX );
 $style_pages = array(

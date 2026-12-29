@@ -259,13 +259,13 @@ final class AttemptService {
 		$currency     = $this->currency( $input['pay_currency'] ?? null );
 		$network      = $this->key( $input['pay_network'] ?? null );
 		if ( null !== $requirements['settlement_currencies'] && ! in_array( $currency, $requirements['settlement_currencies'], true ) ) {
-			throw new CheckoutException( 'Choose an enabled settlement currency.', 'CURRENCY_NOT_SUPPORTED', 422 );
+			throw new CheckoutException( 'Choose an enabled settlement currency.', 'CURRENCY_NOT_SUPPORTED', 422, options_rejected_before_submission: true );
 		}
 		if ( null !== $currency && null === $requirements['settlement_currencies'] && array() !== $merchant['supported_currencies'] && ! in_array( $currency, $merchant['supported_currencies'], true ) ) {
-			throw new CheckoutException( 'The selected payment option does not support this currency.', 'CURRENCY_NOT_SUPPORTED', 422 );
+			throw new CheckoutException( 'The selected payment option does not support this currency.', 'CURRENCY_NOT_SUPPORTED', 422, options_rejected_before_submission: true );
 		}
 		if ( null !== $network && ! in_array( $network, $merchant['supported_networks'], true ) ) {
-			throw new CheckoutException( 'The selected network is not available.', 'NETWORK_NOT_SUPPORTED', 422 );
+			throw new CheckoutException( 'The selected network is not available.', 'NETWORK_NOT_SUPPORTED', 422, options_rejected_before_submission: true );
 		}
 		$attempt_id = wp_generate_uuid4();
 		$body       = array(
@@ -782,6 +782,8 @@ final class AttemptService {
 	private function handle_creation_error( array $record, ApiException $exception, ?array $existing_purchase = null, bool $initial_hosted_plan = false ): array {
 		$error_code = 401 === $exception->http_status() ? 'AUTHENTICATION_REQUIRED' : $exception->error_code();
 		$retryable  = 0 === $exception->http_status()
+			|| ( $exception->http_status() >= 200 && $exception->http_status() < 300
+				&& in_array( $error_code, array( 'MALFORMED_RESPONSE', 'RESPONSE_TOO_LARGE', 'INVALID_RESPONSE_SHAPE', 'INCONSISTENT_RESPONSE' ), true ) )
 			|| 408 === $exception->http_status()
 			|| 429 === $exception->http_status()
 			|| $exception->http_status() >= 500
@@ -797,9 +799,9 @@ final class AttemptService {
 				'last_error_code' => $this->bounded_code( $error_code ),
 				'poll_count'      => $poll_count,
 				'next_poll_at'    => $retryable ? $this->next_poll_at( $poll_count, $exception->retry_after_seconds() ) : null,
-				'request_payload' => $retryable ? (string) ( $record['request_payload'] ?? '' ) : null,
 				'updated_at'      => gmdate( 'Y-m-d H:i:s' ),
-			)
+			),
+			unresolved_only: true
 		);
 
 		if ( ! $retryable ) {
@@ -815,6 +817,10 @@ final class AttemptService {
 		}
 
 		$updated = $this->attempts->find( (string) $record['attempt_id'] ) ?? $record;
+
+		if ( ! empty( $updated['upstream_id'] ) && ! in_array( $exception->http_status(), array( 401, 403 ), true ) && 'AUTHENTICATION_REQUIRED' !== $error_code ) {
+			return $this->public_view( $updated );
+		}
 
 		if ( $retryable ) {
 			$view          = $this->public_view( $updated );
@@ -1311,7 +1317,8 @@ final class AttemptService {
 				'last_error_code' => 'MANUAL_RECONCILIATION_REQUIRED',
 				'next_poll_at'    => null,
 				'updated_at'      => gmdate( 'Y-m-d H:i:s' ),
-			)
+			),
+			unresolved_only: true
 		);
 
 		$this->clear_request_expiry( $attempt_id );

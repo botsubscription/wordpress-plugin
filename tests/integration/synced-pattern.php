@@ -9,6 +9,10 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
 }
 
 wp_set_current_user( 1 );
+if ( null !== Renderer::checkout_format( '<!-- [botsubscription_checkout] -->' )
+	|| 'shortcode' !== Renderer::checkout_format( '<!-- [botsubscription_checkout] --><!-- wp:shortcode -->[botsubscription_checkout]<!-- /wp:shortcode -->' ) ) {
+	WP_CLI::error( 'Only executable shortcodes should prevent automatic checkout.' );
+}
 if ( null !== Renderer::checkout_format( '[[botsubscription_checkout]]' ) ) {
 	WP_CLI::error( 'An escaped shortcode is literal text.' );
 }

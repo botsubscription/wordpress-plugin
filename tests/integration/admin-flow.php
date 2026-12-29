@@ -254,6 +254,8 @@ $http_filter = static function ( $preempt, array $request, string $url ) use ( $
 	}
 
 	if ( 'POST' === $method && '/v2/projects/' . $project_id . '/reports' === $path ) {
+		$options = new OptionRepository();
+		$options->save( array_merge( $options->all(), array( 'webhook_retention_days' => 17 ) ) );
 		$body    = json_decode( (string) ( $request['body'] ?? '' ), true );
 		$encoded = wp_json_encode( $body, JSON_UNESCAPED_SLASHES );
 		$logs    = is_string( $body['console_logs'] ?? null ) ? json_decode( $body['console_logs'], true ) : null;
@@ -308,6 +310,8 @@ $http_filter = static function ( $preempt, array $request, string $url ) use ( $
 	}
 
 	if ( 'POST' === $method && str_ends_with( $path, '/integrations/webhooks' ) ) {
+		$options = new OptionRepository();
+		$options->save( array_merge( $options->all(), array( 'attempt_retention_days' => 11 ) ) );
 		if ( 'save_local_connection' === $operation ) {
 			$fail( 'Loopback checkout must skip webhook registration.' );
 		}
@@ -535,6 +539,7 @@ if ( 'verify_saved' === $operation ) {
 	$assert( 'sandbox' === $settings['last_health_check_environment'] && 2 === (int) $settings['last_health_check_merchant_account_count'], 'connection counts matching accounts independently of the provider total' );
 	$assert( 1 === (int) $settings['last_health_check_without_chats'] && str_contains( $render_admin(), 'Plans without chat access: 1' ), 'successful connection warns about plans without chat targets' );
 	$assert( $webhook_id === $settings['webhook_id'], 'webhook was not registered automatically after connection' );
+	$assert( 11 === $settings['attempt_retention_days'], 'registration preserves concurrent retention edits' );
 	$assert( $secret === $protector->decrypt( (string) $settings['webhook_secret'] ), 'automatic webhook secret was not protected' );
 	$markup = $render_admin( 'connection' );
 	$assert( str_contains( $markup, 'API credentials passed the last connection check' ), 'verified API credential indicator is missing' );
@@ -790,6 +795,7 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	$assert( $project_id === $settings['project_id'], 'automatic webhook failure discarded the verified project' );
 	$assert( $api_key === $protector->decrypt( (string) $settings['api_key'] ), 'automatic webhook failure discarded the verified API key' );
 	$assert( '' === $settings['webhook_id'], 'failed automatic webhook registration stored an identifier' );
+	$assert( 11 === $settings['attempt_retention_days'], 'failed registration preserves concurrent retention edits' );
 	$assert( '' === $settings['webhook_secret'], 'failed automatic webhook registration stored a secret' );
 	$assert( true === (bool) $settings['webhook_auto_repair'], 'failed automatic webhook registration disabled self-healing' );
 	$assert( '' !== (string) $settings['last_webhook_registration_at'], 'failed automatic webhook registration did not retain its attempt time' );
@@ -855,11 +861,13 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	$assert( 7 === substr_count( $pages_markup, '<option value="0">Use checkout page</option>' ), 'all account selectors offer the checkout fallback' );
 	$assert( 7 === preg_match_all( '/&nbsp;&nbsp;History &(?:amp|#0*38); receipts<\/option>/', $pages_markup ), 'nested drafts under checkout remain selectable with escaped titles' );
 	$assert( 1 === substr_count( $pages_markup, '<option value="' . $child_page . '" selected=' ), 'only the assigned section selects the draft' );
-	$publish_pages = static function ( array $pages ) use ( $assert ): void {
+	$publish_pages = static function ( array $pages, ?string $stale = null ) use ( $assert, $render_admin ): void {
+		preg_match( '/name="page_snapshot" value="([a-f0-9]+)"/', $render_admin( 'pages' ), $snapshot );
 		$action               = 'botsubscription_checkout_account_pages';
 		$_POST                = array(
 			'publish_missing' => '1',
 			'account_pages'   => $pages,
+			'page_snapshot'   => $stale ?? $snapshot[1],
 		);
 		$_REQUEST['_wpnonce'] = wp_create_nonce( $action );
 		$redirect             = static function ( string $url ): never {
@@ -869,7 +877,7 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 		try {
 			do_action( 'admin_post_' . $action );
 		} catch ( RuntimeException $exception ) {
-			$assert( AdminPage::url( 'pages', 'account_pages_saved' ) === $exception->getMessage(), 'account page reassignment failed' );
+			$assert( AdminPage::url( 'pages', null === $stale ? 'account_pages_saved' : 'account_pages_changed' ) === $exception->getMessage(), 'account page reassignment failed' );
 		} finally {
 			remove_filter( 'wp_redirect', $redirect, -100 );
 			unset( $_REQUEST['_wpnonce'] );
@@ -884,6 +892,11 @@ if ( 'verify_auto_webhook_failure' === $operation ) {
 	);
 	$assignments = ( new OptionRepository() )->all()['account_page_ids'];
 	$assert( $assignments['billing'] === $child_page && $assignments['payment-history'] !== $child_page, 'publish ignored the cleared and moved assignment' );
+	preg_match( '/name="page_snapshot" value="([a-f0-9]+)"/', $pages_markup, $old_snapshot );
+	$published = wp_count_posts( 'page' )->publish;
+	$publish_pages( array_fill_keys( array_keys( $assignments ), '0' ), $old_snapshot[1] );
+	$current_assignments = ( new OptionRepository() )->all()['account_page_ids'];
+	$assert( wp_count_posts( 'page' )->publish === $published && $assignments === $current_assignments, 'stale form cannot replace assigned pages' );
 	$publish_pages( array() );
 	$assert( ( new OptionRepository() )->all()['account_page_ids'] === $assignments, 'omitted assignments changed during publish' );
 	$deny_child = static function ( array $caps, string $cap, int $user_id, array $args ) use ( $child_page ): array {
@@ -1007,6 +1020,7 @@ if ( 'verify_report_submitted' === $operation ) {
 	$assert( 201 === (int) $settings['last_support_report_http_status'], 'successful support report status was not persisted' );
 	$assert( $report_request_id === $settings['last_support_report_request_id'], 'support report request ID was not persisted' );
 	$assert( $report_id === $settings['last_support_report_id'], 'support report ID was not persisted' );
+	$assert( 17 === $settings['webhook_retention_days'], 'support reporting preserves concurrent retention edits' );
 	$markup = $render_admin( 'support' );
 	$assert( str_contains( $markup, $report_id ), 'support report ID is not visible to the administrator' );
 	$assert( str_contains( $markup, $report_request_id ), 'support report request ID is not visible to the administrator' );

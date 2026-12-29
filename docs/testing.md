@@ -356,6 +356,11 @@ on either site must preserve the other site's session. One site retains
 its data on uninstall while the other removes it.
 Both sites must lose the plugin capability and scheduled events.
 
+The suite also simulates a failed table drop followed by a successful retry,
+a late creation error after recovery, a webhook retry deadline, a project
+switch and a stale account page form. The JavaScript tests cover focus
+during polling, corrected funding choices and balance refresh after recovery.
+
 ```sh
 tests/integration/run-wordpress.sh
 ```

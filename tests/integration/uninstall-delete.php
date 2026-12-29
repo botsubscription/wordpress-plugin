@@ -22,6 +22,27 @@ add_option( 'botsubscription_checkout_timingother', 'preserve', '', false );
 get_option( '_transient_botsubscription_checkout_rate_synthetic' );
 
 define( 'WP_UNINSTALL_PLUGIN', 'botsubscription/botsubscription.php' );
+$deny_drop = static function ( string $sql ): string {
+	return str_starts_with( $sql, 'DROP TABLE IF EXISTS' ) && str_contains( $sql, 'botsubscription_checkout_events' ) ? '' : $sql;
+};
+$stop      = static function (): Closure {
+	return static function ( string $message ): never {
+		throw new RuntimeException( $message );
+	};
+};
+add_filter( 'query', $deny_drop );
+add_filter( 'wp_die_handler', $stop, PHP_INT_MAX );
+try {
+	require WP_PLUGIN_DIR . '/botsubscription/uninstall.php';
+	WP_CLI::error( 'A failed table drop was not reported.' );
+} catch ( RuntimeException $error ) {
+	if ( ! str_contains( $error->getMessage(), 'could not remove all' ) || array( 'delete_on_uninstall' => true ) !== get_option( 'botsubscription_checkout_settings' ) ) {
+		WP_CLI::error( 'Incomplete uninstall did not retain only the deletion preference.' );
+	}
+} finally {
+	remove_filter( 'query', $deny_drop );
+	remove_filter( 'wp_die_handler', $stop, PHP_INT_MAX );
+}
 require WP_PLUGIN_DIR . '/botsubscription/uninstall.php';
 
 $attempts_table          = $wpdb->prefix . 'botsubscription_checkout_attempts';

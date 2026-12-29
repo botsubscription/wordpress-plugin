@@ -81,8 +81,9 @@ final class WebhookRegistrationService {
 			throw new RuntimeException( 'Webhook creation returned an invalid resource.' );
 		}
 
+		$fields = array();
 		try {
-			$settings['webhook_secret'] = $this->protector->encrypt( $secret );
+			$fields['webhook_secret'] = $this->protector->encrypt( $secret );
 		} catch ( Throwable $exception ) {
 			try {
 				$this->client->delete_webhook( $webhook_id );
@@ -96,16 +97,22 @@ final class WebhookRegistrationService {
 			throw new RuntimeException( 'The webhook signing secret could not be protected.', 0, $exception );
 		}
 
-		$settings['webhook_id']                            = $webhook_id;
-		$settings['webhook_auto_repair']                   = true;
-		$settings['last_webhook_at']                       = '';
-		$settings['last_webhook_registration_at']          = gmdate( 'c' );
-		$settings['last_webhook_registration_code']        = 'OK';
-		$settings['last_webhook_registration_http_status'] = $response->status();
-		$settings['last_webhook_registration_request_id']  = $response->request_id();
-		$this->options->save( $settings );
-		wp_clear_scheduled_hook( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
 		$this->clear_secret( $secret );
+		$fields['webhook_id']                            = $webhook_id;
+		$fields['webhook_auto_repair']                   = true;
+		$fields['last_webhook_at']                       = '';
+		$fields['last_webhook_registration_at']          = gmdate( 'c' );
+		$fields['last_webhook_registration_code']        = 'OK';
+		$fields['last_webhook_registration_http_status'] = $response->status();
+		$fields['last_webhook_registration_request_id']  = $response->request_id();
+		if ( ! $this->options->save_result( $settings, $fields, true ) ) {
+			$current = $this->options->all();
+			if ( $current['project_id'] === $settings['project_id'] && $current['api_key'] === $settings['api_key'] && $current['webhook_id'] !== $webhook_id ) {
+				$this->client->delete_webhook( $webhook_id );
+			}
+			throw new RuntimeException( 'The webhook connection changed during registration.' );
+		}
+		wp_clear_scheduled_hook( PluginConfiguration::REPAIR_WEBHOOK_HOOK );
 
 		return $webhook_id;
 	}
@@ -190,13 +197,16 @@ final class WebhookRegistrationService {
 	 * @param array<string, mixed> $settings Current settings.
 	 */
 	private function record_failure( array $settings, string $code, int $http_status = 0, string $request_id = '' ): void {
-		$settings['webhook_auto_repair']                   = true;
-		$settings['last_webhook_registration_at']          = gmdate( 'c' );
-		$settings['last_webhook_registration_code']        = strtoupper( substr( sanitize_key( $code ), 0, 64 ) );
-		$settings['last_webhook_registration_http_status'] = max( 0, min( 599, $http_status ) );
-		$settings['last_webhook_registration_request_id']  = substr( sanitize_text_field( $request_id ), 0, 128 );
-		$this->options->save( $settings );
-		do_action( 'botsubscription_checkout_webhook_registration_failed' );
+		$fields = array(
+			'webhook_auto_repair'                   => true,
+			'last_webhook_registration_at'          => gmdate( 'c' ),
+			'last_webhook_registration_code'        => strtoupper( substr( sanitize_key( $code ), 0, 64 ) ),
+			'last_webhook_registration_http_status' => max( 0, min( 599, $http_status ) ),
+			'last_webhook_registration_request_id'  => substr( sanitize_text_field( $request_id ), 0, 128 ),
+		);
+		if ( $this->options->save_result( $settings, $fields, true ) ) {
+			do_action( 'botsubscription_checkout_webhook_registration_failed' );
+		}
 	}
 
 	private function clear_secret( string &$secret ): void {

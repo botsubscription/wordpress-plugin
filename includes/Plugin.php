@@ -108,7 +108,7 @@ final class Plugin {
 		( new ResponseHeaders() )->register();
 		( new PrivacyPolicy() )->register();
 
-		$event_processor = new EventProcessor( $event_repository, $attempts, $logger );
+		$event_processor = new EventProcessor( $event_repository, $attempts, $options, $logger );
 		$event_processor->register();
 
 		( new Scheduler(

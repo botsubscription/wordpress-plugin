@@ -117,8 +117,7 @@ final class WebhookController {
 				return $this->error( 'EVENT_ID_CONFLICT', 400 );
 			}
 
-			$settings['last_webhook_at'] = gmdate( 'Y-m-d H:i:s' );
-			$this->options->save( $settings );
+			$this->options->save_result( $settings, array( 'last_webhook_at' => gmdate( 'Y-m-d H:i:s' ) ), true );
 
 			if ( 'claimed' === $claim ) {
 				wp_schedule_single_event(

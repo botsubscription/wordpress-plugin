@@ -8,6 +8,7 @@ use BotSubscription\Checkout\Api\ApiException;
 use BotSubscription\Checkout\Checkout\AttemptService;
 use BotSubscription\Checkout\Checkout\CheckoutException;
 use BotSubscription\Checkout\Config\PluginConfiguration;
+use BotSubscription\Checkout\Storage\OptionRepository;
 use BotSubscription\Checkout\Storage\WebhookEventRepository;
 use BotSubscription\Checkout\Support\Logger;
 use Throwable;
@@ -22,6 +23,7 @@ final class EventProcessor {
 	public function __construct(
 		private readonly WebhookEventRepository $events,
 		private readonly AttemptService $attempts,
+		private readonly OptionRepository $options,
 		private readonly Logger $logger
 	) {
 	}
@@ -33,7 +35,9 @@ final class EventProcessor {
 	public function process( string $event_id ): void {
 		$event = $this->events->find( $event_id );
 
-		if ( null === $event || ! in_array( (string) $event['status'], array( 'accepted', 'retry' ), true ) ) {
+		if ( null === $event || ! in_array( (string) $event['status'], array( 'accepted', 'retry' ), true )
+			|| $event['project_id'] !== $this->options->project_id()
+			|| (string) $event['next_attempt_at'] > gmdate( 'Y-m-d H:i:s' ) ) {
 			return;
 		}
 
@@ -76,14 +80,14 @@ final class EventProcessor {
 
 			$this->retry( $event, $exception->error_code() );
 		} catch ( ApiException $exception ) {
-			$this->retry( $event, $exception->error_code() );
+			$this->retry( $event, $exception->error_code(), $exception->retry_after_seconds() );
 		} catch ( Throwable $exception ) {
 			$this->logger->debug( 'webhook_processing_failed', array( 'error_type' => get_class( $exception ) ) );
 			$this->retry( $event, 'PROCESSING_FAILED' );
 		}
 	}
 
-	private function retry( array $event, string $error_code ): void {
+	private function retry( array $event, string $error_code, ?int $retry_after = null ): void {
 		$attempt_count = (int) $event['attempt_count'] + 1;
 		$event_id      = (string) $event['event_id'];
 
@@ -92,8 +96,8 @@ final class EventProcessor {
 			return;
 		}
 
-		$delay = min( 3600, 30 * ( 2 ** ( $attempt_count - 1 ) ) );
-		$next  = gmdate( 'Y-m-d H:i:s', time() + $delay );
+		$delay = min( 3600, max( $retry_after ?? 0, 30 * ( 2 ** ( $attempt_count - 1 ) ) ) );
+		$next  = time() + $delay;
 
 		$this->events->update(
 			$event_id,
@@ -101,12 +105,12 @@ final class EventProcessor {
 				'status'          => 'retry',
 				'attempt_count'   => $attempt_count,
 				'last_error_code' => $this->bounded_code( $error_code ),
-				'next_attempt_at' => $next,
+				'next_attempt_at' => gmdate( 'Y-m-d H:i:s', $next ),
 			)
 		);
 
 		wp_schedule_single_event(
-			time() + $delay,
+			$next,
 			PluginConfiguration::PROCESS_WEBHOOK_HOOK,
 			array( $event_id )
 		);

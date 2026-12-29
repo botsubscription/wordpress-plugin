@@ -31,6 +31,15 @@ final class PortalPages {
 		);
 	}
 
+	public function is_assigned( int $page_id ): bool {
+		$options = $this->options->all();
+		if ( $page_id <= 0 || ( $page_id !== (int) $options['checkout_page_id']
+			&& ! in_array( $page_id, array_map( 'intval', (array) $options['account_page_ids'] ), true ) ) ) {
+			return false;
+		}
+		return in_array( $page_id, $this->assigned(), true );
+	}
+
 	/** @return array<string, int> */
 	public function assigned(): array {
 		$options = $this->options->all();

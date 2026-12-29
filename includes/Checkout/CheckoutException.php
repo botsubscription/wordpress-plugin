@@ -20,7 +20,8 @@ final class CheckoutException extends RuntimeException {
 		private readonly string $request_id = '',
 		private readonly string $attempt_id = '',
 		public readonly bool $method_rejected_before_submission = false,
-		public readonly bool $hosted_plan_rejected = false
+		public readonly bool $hosted_plan_rejected = false,
+		public readonly bool $options_rejected_before_submission = false
 	) {
 		parent::__construct( $message, $http_status );
 	}
